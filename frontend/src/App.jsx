@@ -88,6 +88,12 @@ function App() {
     observacion: ''
   });
   const [mensajeReporte, setMensajeReporte] = useState('');
+  // Estados - Consulta por fechas
+const [tipoConsulta, setTipoConsulta] = useState('compras');
+const [desdeConsulta, setDesdeConsulta] = useState('');
+const [hastaConsulta, setHastaConsulta] = useState('');
+const [resultadoConsulta, setResultadoConsulta] = useState(null);
+const [errorConsulta, setErrorConsulta] = useState('');
 
   const cargarDatos = async (token) => {
     const config = { headers: { Authorization: `Bearer ${token}` } };
@@ -315,6 +321,20 @@ function App() {
     } catch (err) {
       setMensajeReporte(err.response?.data?.mensaje || 'Error al enviar reporte');
     }
+    const handleConsultarFechas = async (e) => {
+  e.preventDefault();
+  setErrorConsulta('');
+  setResultadoConsulta(null);
+  try {
+    const ruta = tipoConsulta === 'compras' ? 'lotes' : 'consumos';
+    const res = await axios.get(`http://localhost:3000/api/${ruta}/resumen-fechas?desde=${desdeConsulta}&hasta=${hastaConsulta}`, {
+      headers: { Authorization: `Bearer ${usuario.token}` }
+    });
+    setResultadoConsulta(res.data);
+  } catch (err) {
+    setErrorConsulta(err.response?.data?.mensaje || 'Error al consultar');
+  }
+};
   };
 
   // --- AGRUPACIÓN CATEGÓRICA DE PACIENTES POR PATOLOGÍA ---
@@ -716,6 +736,77 @@ function App() {
         )}
       </div>
 
+      {/* CONSULTA POR FECHAS */}
+<div style={{ background: '#1e1e1e', padding: '20px', borderRadius: '8px', marginBottom: '25px', border: '1px solid #f59e0b' }}>
+  <h3 style={{ marginTop: 0, color: '#fbbf24' }}>Consultar Compras / Consumos por Fecha</h3>
+  <form onSubmit={handleConsultarFechas} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '15px' }}>
+    <select value={tipoConsulta} onChange={(e) => setTipoConsulta(e.target.value)} style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}>
+      <option value="compras">Compras (Lotes)</option>
+      <option value="consumos">Consumos / Recursos</option>
+    </select>
+    <input type="date" value={desdeConsulta} onChange={(e) => setDesdeConsulta(e.target.value)} required style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }} />
+    <input type="date" value={hastaConsulta} onChange={(e) => setHastaConsulta(e.target.value)} required style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }} />
+    <button type="submit" style={{ padding: '10px 16px', background: '#f59e0b', color: '#000', border: 'none', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer' }}>Consultar</button>
+  </form>
+
+  {errorConsulta && <p style={{ color: '#ef4444' }}>{errorConsulta}</p>}
+
+  {resultadoConsulta && (
+    <div style={{ background: '#2a2a2a', padding: '15px', borderRadius: '4px' }}>
+      <p style={{ color: '#fff' }}><strong>Periodo:</strong> {resultadoConsulta.rango?.desde} al {resultadoConsulta.rango?.hasta}</p>
+
+      {tipoConsulta === 'compras' ? (
+        <p style={{ color: '#fff' }}><strong>Total lotes:</strong> {resultadoConsulta.total_lotes} | <strong>Total inicial:</strong> {resultadoConsulta.total_cantidad_inicial} | <strong>Total actual:</strong> {resultadoConsulta.total_cantidad_actual}</p>
+      ) : (
+        <p style={{ color: '#fff' }}><strong>Total movimientos:</strong> {resultadoConsulta.total_movimientos} | <strong>Total consumido:</strong> {resultadoConsulta.total_consumido} | <strong>Directo:</strong> {resultadoConsulta.total_consumo_directo} | <strong>Merma / No directo:</strong> {resultadoConsulta.total_no_directo_o_merma}</p>
+      )}
+
+      {resultadoConsulta.resumen_por_producto && resultadoConsulta.resumen_por_producto.length > 0 ? (
+        <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '10px' }}>
+          <thead>
+            <tr style={{ background: '#333' }}>
+              <th style={{ padding: '8px', border: '1px solid #444', color: '#fbbf24', textAlign: 'left' }}>Producto</th>
+              {tipoConsulta === 'compras' ? (
+                <>
+                  <th style={{ padding: '8px', border: '1px solid #444', color: '#fbbf24', textAlign: 'left' }}>Cant. Lotes</th>
+                  <th style={{ padding: '8px', border: '1px solid #444', color: '#fbbf24', textAlign: 'left' }}>Total Inicial</th>
+                  <th style={{ padding: '8px', border: '1px solid #444', color: '#fbbf24', textAlign: 'left' }}>Total Actual</th>
+                </>
+              ) : (
+                <>
+                  <th style={{ padding: '8px', border: '1px solid #444', color: '#fbbf24', textAlign: 'left' }}>Movimientos</th>
+                  <th style={{ padding: '8px', border: '1px solid #444', color: '#fbbf24', textAlign: 'left' }}>Total Consumido</th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {resultadoConsulta.resumen_por_producto.map((item) => (
+              <tr key={item.id_producto} style={{ borderBottom: '1px solid #444' }}>
+                <td style={{ padding: '8px', border: '1px solid #444', color: '#fff' }}>{item.nombre_producto}</td>
+                {tipoConsulta === 'compras' ? (
+                  <>
+                    <td style={{ padding: '8px', border: '1px solid #444', color: '#fff' }}>{item.cantidad_lotes}</td>
+                    <td style={{ padding: '8px', border: '1px solid #444', color: '#fff' }}>{item.total_inicial}</td>
+                    <td style={{ padding: '8px', border: '1px solid #444', color: '#fff' }}>{item.total_actual}</td>
+                  </>
+                ) : (
+                  <>
+                    <td style={{ padding: '8px', border: '1px solid #444', color: '#fff' }}>{item.movimientos}</td>
+                    <td style={{ padding: '8px', border: '1px solid #444', color: '#fff' }}>{item.total_consumido}</td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p style={{ color: '#aaa' }}>No hay registros en ese rango de fechas.</p>
+      )}
+    </div>
+  )}
+</div>
+      
       {/* ========================================================= */}
       {/* SECCIÓN COMPARTIDA: INVENTARIO ACTUAL EN STOCK            */}
       {/* ========================================================= */}
