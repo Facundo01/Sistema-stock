@@ -1,7 +1,8 @@
 const ReporteFaltante = require('../models/reporteFaltante');
 const usuario = require('../models/usuario');
+const { registrarAuditoria } = require('./auditoriaController');
 
-// Crear reporte de faltante (Cocinero)
+// Crear reporte de faltante (Cocinero / Supervisor / Administrador)
 exports.crearReporte = async (req, res) => {
   try {
     const idusuario = req.usuario?.id_usuario || req.usuario?.id;
@@ -29,7 +30,7 @@ exports.crearReporte = async (req, res) => {
   }
 };
 
-// Obtener reportes pendientes (Administrador y Cocinero)
+// Obtener reportes pendientes
 exports.obtenerReportes = async (req, res) => {
   try {
     const reportes = await ReporteFaltante.findAll({
@@ -49,7 +50,7 @@ exports.obtenerReportes = async (req, res) => {
   }
 };
 
-// Marcar reporte como resuelto / eliminar alerta (Administrador)
+// Marcar reporte como resuelto (Administrador y Supervisor) y auditar
 exports.resolverReporte = async (req, res) => {
   try {
     const { id } = req.params;
@@ -61,6 +62,13 @@ exports.resolverReporte = async (req, res) => {
 
     reporte.resuelto = true;
     await reporte.save();
+
+    await registrarAuditoria({
+      req,
+      accion: 'RESOLVER_REPORTE',
+      modulo: 'REPORTES',
+      detalle: `Se marcó como resuelto el reporte de faltante de "${reporte.producto_solicitado}" (Cantidad: ${reporte.cantidad_necesaria}, Urgencia: ${reporte.urgencia}).`
+    });
 
     return res.status(200).json({ mensaje: '¡Reporte marcado como resuelto!' });
   } catch (error) {

@@ -1,6 +1,7 @@
 const Paciente = require('../models/paciente');
+const { registrarAuditoria } = require('./auditoriaController');
 
-// Registrar nuevo paciente
+// Registrar nuevo paciente e inscribir el alta en auditoría
 exports.registrarPaciente = async (req, res) => {
   try {
     const { nombre, apellido, dni, patologia, observaciones, habitacion, cama, acompanante } = req.body;
@@ -21,6 +22,13 @@ exports.registrarPaciente = async (req, res) => {
       activo: true
     });
 
+    await registrarAuditoria({
+      req,
+      accion: 'CREAR_PACIENTE',
+      modulo: 'PACIENTES',
+      detalle: `Se registró el ingreso de ${nuevoPaciente.nombre} ${nuevoPaciente.apellido} (DNI: ${nuevoPaciente.dni || 'N/A'}, Hab: ${nuevoPaciente.habitacion}, Cama: ${nuevoPaciente.cama}, Patología: ${nuevoPaciente.patologia}).`
+    });
+
     return res.status(201).json({
       mensaje: '¡Paciente registrado con éxito!',
       paciente: nuevoPaciente
@@ -31,7 +39,7 @@ exports.registrarPaciente = async (req, res) => {
   }
 };
 
-// Obtener todos los pacientes activos
+// Obtener pacientes registrados
 exports.obtenerPacientes = async (req, res) => {
   try {
     const pacientes = await Paciente.findAll({
@@ -44,7 +52,7 @@ exports.obtenerPacientes = async (req, res) => {
   }
 };
 
-// Dar de baja o eliminar un paciente
+// Dar de baja / alta médica a un paciente y registrarlo en auditoría
 exports.eliminarPaciente = async (req, res) => {
   try {
     const { id } = req.params;
@@ -54,7 +62,16 @@ exports.eliminarPaciente = async (req, res) => {
       return res.status(404).json({ mensaje: 'Paciente no encontrado.' });
     }
 
+    const datosPac = `${paciente.nombre} ${paciente.apellido} (DNI: ${paciente.dni || 'N/A'}, Hab: ${paciente.habitacion}/${paciente.cama})`;
     await paciente.destroy();
+
+    await registrarAuditoria({
+      req,
+      accion: 'BAJA_PACIENTE',
+      modulo: 'PACIENTES',
+      detalle: `Se dio de alta/baja al paciente ${datosPac}.`
+    });
+
     return res.status(200).json({ mensaje: '¡Paciente dado de alta / eliminado con éxito!' });
   } catch (error) {
     console.error('Error al eliminar paciente:', error);
