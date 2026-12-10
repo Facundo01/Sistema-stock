@@ -33,6 +33,33 @@ exports.registrarConsumo = async (req, res) => {
     }
     
     // Resumen de manejo de recursos / consumos por intervalo de fechas
+
+
+    // Descontar el stock
+    const nuevoStock = stockActual - cantidadARestar;
+    producto.stock_actual = nuevoStock;
+    await producto.save();
+
+    // Registrar el movimiento en la tabla de consumos/mermas
+    const nuevoConsumo = await Consumo.create({
+      id_producto,
+      id_usuario: idusuario,
+      cantidad_consumida: cantidadARestar,
+      unidad_consumo,
+      motivo
+    });
+
+    return res.status(201).json({
+      mensaje: `¡Operación registrada con éxito! Nuevo stock de ${producto.nombre_producto}: ${nuevoStock} ${producto.unidad_base}`,
+      consumo: nuevoConsumo
+    });
+
+  } catch (error) {
+    console.error('Error al registrar consumo o merma:', error);
+    return res.status(500).json({ mensaje: 'Error interno del servidor al procesar la operación.' });
+  }
+};
+
 exports.resumenConsumosPorFecha = async (req, res) => {
   try {
     const { desde, hasta } = req.query;
@@ -107,31 +134,6 @@ exports.resumenConsumosPorFecha = async (req, res) => {
     return res.status(500).json({
       mensaje: 'Error al generar el resumen de manejo de recursos por fecha.'
     });
-  }
-};
-
-    // Descontar el stock
-    const nuevoStock = stockActual - cantidadARestar;
-    producto.stock_actual = nuevoStock;
-    await producto.save();
-
-    // Registrar el movimiento en la tabla de consumos/mermas
-    const nuevoConsumo = await Consumo.create({
-      id_producto,
-      id_usuario: idusuario,
-      cantidad_consumida: cantidadARestar,
-      unidad_consumo,
-      motivo
-    });
-
-    return res.status(201).json({
-      mensaje: `¡Operación registrada con éxito! Nuevo stock de ${producto.nombre_producto}: ${nuevoStock} ${producto.unidad_base}`,
-      consumo: nuevoConsumo
-    });
-
-  } catch (error) {
-    console.error('Error al registrar consumo o merma:', error);
-    return res.status(500).json({ mensaje: 'Error interno del servidor al procesar la operación.' });
   }
 };
 

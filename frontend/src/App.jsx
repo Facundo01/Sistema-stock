@@ -321,6 +321,7 @@ const [errorConsulta, setErrorConsulta] = useState('');
     } catch (err) {
       setMensajeReporte(err.response?.data?.mensaje || 'Error al enviar reporte');
     }
+  };
     const handleConsultarFechas = async (e) => {
   e.preventDefault();
   setErrorConsulta('');
@@ -334,7 +335,7 @@ const [errorConsulta, setErrorConsulta] = useState('');
   } catch (err) {
     setErrorConsulta(err.response?.data?.mensaje || 'Error al consultar');
   }
-};
+
   };
 
   // --- AGRUPACIÓN CATEGÓRICA DE PACIENTES POR PATOLOGÍA ---
@@ -758,7 +759,7 @@ const [errorConsulta, setErrorConsulta] = useState('');
       {tipoConsulta === 'compras' ? (
         <p style={{ color: '#fff' }}><strong>Total lotes:</strong> {resultadoConsulta.total_lotes} | <strong>Total inicial:</strong> {resultadoConsulta.total_cantidad_inicial} | <strong>Total actual:</strong> {resultadoConsulta.total_cantidad_actual}</p>
       ) : (
-        <p style={{ color: '#fff' }}><strong>Total movimientos:</strong> {resultadoConsulta.total_movimientos} | <strong>Total consumido:</strong> {resultadoConsulta.total_consumido} | <strong>Directo:</strong> {resultadoConsulta.total_consumo_directo} | <strong>Merma / No directo:</strong> {resultadoConsulta.total_no_directo_o_merma}</p>
+        <p style={{ color: '#fff' }}><strong>Total movimientos:</strong> {resultadoConsulta.total_movimientos || 0}  <strong>Total consumido:</strong> {resultadoConsulta.total_consumido || 0} | <strong>Directo:</strong> {resultadoConsulta.total_consumo_directo || 0} | <strong>Merma / No directo:</strong> {resultadoConsulta.total_no_directo_o_merma || 0}</p>
       )}
 
       {resultadoConsulta.resumen_por_producto && resultadoConsulta.resumen_por_producto.length > 0 ? (
@@ -831,6 +832,6 @@ const [errorConsulta, setErrorConsulta] = useState('');
       </div>
     </div>
   );
-}
+};
 
 export default App;

@@ -87,7 +87,7 @@ const resumenComprasPorFecha = async (req, res) => {
       if (!acc[idProd]) {
         acc[idProd] = {
           id_producto: idProd,
-          nombre_producto: item.producto?.nombre || `Producto #${idProd}`,
+          nombre_producto: item.producto?.nombre_producto || item.Producto?.nombre_producto || item.producto?.dataValues?.nombre_producto || `Producto #${idProd}`,
           cantidad_lotes: 0,
           total_inicial: 0,
           total_actual: 0
@@ -113,10 +113,10 @@ const resumenComprasPorFecha = async (req, res) => {
       mensaje: 'Error al generar el resumen de compras por fecha.'
     });
   }
-  
+
+};
 module.exports = {
   obtenerLotes,
   crearLote,
   resumenComprasPorFecha
-};
 };
