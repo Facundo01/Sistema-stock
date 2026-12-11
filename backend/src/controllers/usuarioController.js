@@ -1,4 +1,4 @@
-const usuario = require('../models/usuario');
+const Usuario = require('../models/usuario');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 
@@ -13,7 +13,7 @@ exports.registrarusuario = async (req, res) => {
       return res.status(400).json({ mensaje: 'Todos los campos obligatorios deben ser completados.' });
     }
 
-    const existeusuario = await usuario.findOne({ where: { email } });
+    const existeusuario = await Usuario.findOne({ where: { email } });
     if (existeusuario) {
       return res.status(400).json({ mensaje: 'El correo electrónico ya está registrado.' });
     }
@@ -21,7 +21,7 @@ exports.registrarusuario = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
-    const nuevousuario = await usuario.create({
+    const nuevoUsuario = await usuario.create({
       name,
       surname,
       dni: dni || null,
@@ -55,7 +55,7 @@ exports.loginusuario = async (req, res) => {
       return res.status(400).json({ mensaje: 'Correo y contraseña requeridos.' });
     }
 
-    const usuario = await usuario.findOne({ where: { email } });
+    const usuario = await Usuario.findOne({ where: { email } });
     if (!usuario) {
       return res.status(404).json({ mensaje: 'usuario no encontrado.' });
     }
@@ -95,7 +95,7 @@ exports.loginusuario = async (req, res) => {
 // Obtener listado de usuarios
 exports.obtenerusuarios = async (req, res) => {
   try {
-    const usuarios = await usuario.findAll({
+    const usuarios = await Usuario.findAll({
       attributes: { exclude: ['password'] },
       order: [['createdAt', 'DESC']]
     });
@@ -110,7 +110,7 @@ exports.obtenerusuarios = async (req, res) => {
 exports.eliminarusuario = async (req, res) => {
   try {
     const { id } = req.params;
-    const usuario = await usuario.findByPk(id);
+    const usuario = await Usuario.findByPk(id);
 
     if (!usuario) {
       return res.status(404).json({ mensaje: 'usuario no encontrado.' });
@@ -134,7 +134,7 @@ exports.resetearPassword = async (req, res) => {
       return res.status(400).json({ mensaje: 'La nueva contraseña debe tener al menos 4 caracteres.' });
     }
 
-    const usuario = await usuario.findByPk(id);
+    const usuario = await Usuario.findByPk(id);
     if (!usuario) {
       return res.status(404).json({ mensaje: 'usuario no encontrado.' });
     }
