@@ -1,10 +1,31 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import './App.css';
+import CentroAyuda from './CentroAyuda';
+
+const PATOLOGIAS_PREDEFINIDAS = [
+  'Ninguna / General',
+  'Diabetes',
+  'Hipertensión / Hiposódica',
+  'Cuadro Gastrointestinal (Diarrea / Blanda)',
+  'Celiaquía (Libre de TACC)',
+  'Post-Operatorio / Líquida',
+  'Insuficiencia Renal',
+  'Otra (Ver observaciones)'
+];
 import './index.css';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 
 function App() {
+  const [usuario, setUsuario] = useState(null);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errorLogin, setErrorLogin] = useState('');
+  const [ayudaAbierta, setAyudaAbierta] = useState(false);
+  
+  // Listados sincronizados con el backend
+  
   // --- AUTENTICACIÓN Y SESIÓN ---
   const [token, setToken] = useState(localStorage.getItem('token') || '');
   const [usuarioActual, setUsuarioActual] = useState(() => {
@@ -235,7 +256,15 @@ function App() {
       }
       cargarDatosGenerales();
     }
-  }, [token, usuarioActual, cargarDatosGenerales]);
+  }, []);
+  useEffect(() =>{
+    const abrirConF1 = (e) => {
+      if (e.key==='F1'){ e.reventDefault(); setAyudaAbierta(true);}
+      };
+      window.addEventListener('keydown', abrirConF1);
+      return () => window.removeEventListener('keydown', abrirConF1);
+      }, []);
+    
 
   // --- LOGIN / LOGOUT ---
   const handleLogin = async (e) => {
@@ -677,7 +706,7 @@ function App() {
         </div>
 
         <div className="topbar-right">
-          <button className="btn btn-ghost btn-sm" onClick={() => setMostrarAyudaF1(true)} title="Presioná F1 en cualquier momento">
+          <button className="btn btn-ghost btn-sm" onClick={() => setAyudaAbierta(true)} title="Presioná F1 en cualquier momento">
             ❓ Ayuda (F1)
           </button>
 
@@ -2053,6 +2082,10 @@ function App() {
                 {historialPacienteModal.acompanante_dni ? `(DNI ${historialPacienteModal.acompanante_dni}, Tel: ${historialPacienteModal.acompanante_celular || 'S/D'})` : ''}
               </div>
             </div>
+          ))
+        )}
+      </div>
+<CentroAyuda rolActual ={usuario.rol} abierto ={ayudaAbierta} onCerrar= {() => setAyudaAbierta(false)} /> 
 
             <h3 style={{ fontSize: '0.95rem', marginBottom: '0.6rem' }}>Cronología de Eventos, Acompañantes y Dietas</h3>
             {(historialPacienteModal.historial_pacientes || []).map((h) => (
@@ -2145,7 +2178,7 @@ function App() {
         </div>
       )}
     </div>
-  );
+  );6
 }
 
 export default App;

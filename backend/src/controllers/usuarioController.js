@@ -111,35 +111,36 @@ const actualizarMiPerfil = async (req, res) => {
   }
 };
 
-// Permite a cualquier usuario cambiar su propia contraseña (verificando su contraseña actual o temporal)
-const cambiarMiPassword = async (req, res) => {
-  try {
-    const { password_actual, password_nueva } = req.body;
-    if (!password_actual || !password_nueva || password_nueva.length < 4) {
-      return res.status(400).json({
-        mensaje: 'Debes ingresar tu contraseña actual (o temporal) y una nueva de al menos 4 caracteres.',
-      });
+    const usuarioEncontrado = await usuario.findOne({ where: { email } });
+    if (!usuarioEncontrado) {
+      return res.status(404).json({ mensaje: 'usuario no encontrado.' });
     }
 
-    const user = await usuario.findByPk(req.usuario.id_usuario);
-    if (!user) return res.status(404).json({ mensaje: 'Usuario no encontrado.' });
-
-    const coincide = await bcrypt.compare(password_actual, user.password);
-    if (!coincide) {
-      return res.status(401).json({ mensaje: 'La contraseña actual ingresada es incorrecta.' });
+    const esValida = await bcrypt.compare(password, usuarioEncontrado.password );
+    if (!esValida) {
+      return res.status(401).json({ mensaje: 'Contraseña incorrecta.' });
     }
 
-    const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(password_nueva, salt);
-    user.debe_cambiar_password = false;
-    await user.save();
+    const token = jwt.sign(
+      { 
+        id_usuario: usuarioEncontrado.id_usuario, 
+        email: usuarioEncontrado.email, 
+        rol: usuarioEncontrado.rol 
+      },
+      SECRET_KEY,
+      { expiresIn: '8h' }
+    );
 
-    await registrarAuditoria({
-      req,
-      categoria: 'USUARIOS_SEGURIDAD',
-      accion: 'CAMBIO_PASSWORD_PROPIO',
-      modulo: 'MI_CUENTA',
-      detalle: `El usuario ${user.name} ${user.surname} (${user.email}) cambió su contraseña personal.`,
+    return res.status(200).json({
+      mensaje: '¡Login exitoso!',
+      token,
+      usuario: {
+        id_usuario: usuarioEncontrado.id_usuario,
+        name: usuarioEncontrado.name,
+        surname: usuarioEncontrado.surname,
+        email: usuarioEncontrado.email,
+        rol: usuarioEncontrado.rol
+      }
     });
 
     res.json({ mensaje: 'Contraseña actualizada con éxito.' });
