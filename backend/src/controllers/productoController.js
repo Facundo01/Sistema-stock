@@ -1,9 +1,11 @@
 const Producto = require('../models/producto');
 
+// Crea un producto nuevo o suma stock si ya existe uno con el mismo nombre y unidad
 exports.crearProducto = async (req, res) => {
   try {
     const { nombre_producto, descripcion, stock_minimo, stock_actual, unidad_base } = req.body;
 
+    // Validar que lleguen los datos mínimos requeridos
     if (!nombre_producto || stock_minimo === undefined || stock_actual === undefined || !unidad_base) {
       return res.status(400).json({ mensaje: 'Todos los campos de stock y unidad son obligatorios.' });
     }
@@ -14,6 +16,7 @@ exports.crearProducto = async (req, res) => {
     });
 
     if (productoExistente) {
+      // Sumar el nuevo stock como número decimal y actualizar stock mínimo y descripción si corresponde
       productoExistente.stock_actual = parseFloat(productoExistente.stock_actual) + parseFloat(stock_actual);
       productoExistente.stock_minimo = parseFloat(stock_minimo);
       if (descripcion) productoExistente.descripcion = descripcion;
@@ -26,6 +29,7 @@ exports.crearProducto = async (req, res) => {
       });
     }
 
+    // Registrar el producto nuevo con valores numéricos convertidos a flotante
     const nuevoProducto = await Producto.create({
       nombre_producto: nombre_producto.trim(),
       descripcion,
@@ -41,6 +45,7 @@ exports.crearProducto = async (req, res) => {
   }
 };
 
+// Obtiene todos los productos registrados en el inventario
 exports.obtenerProductos = async (req, res) => {
   try {
     const productos = await Producto.findAll();

@@ -4,13 +4,16 @@ const usuario = require('../models/usuario');
 // Crear reporte de faltante (Cocinero)
 exports.crearReporte = async (req, res) => {
   try {
+    // Obtener el ID del usuario autenticado desde el token decodificado
     const idusuario = req.usuario?.id_usuario || req.usuario?.id;
     const { producto_solicitado, cantidad_necesaria, urgencia, observacion } = req.body;
 
+    // Exigir al menos el nombre o referencia del producto faltante
     if (!producto_solicitado) {
       return res.status(400).json({ mensaje: 'Debes indicar qué producto falta o necesitas.' });
     }
 
+    // Guardar el reporte aplicando valores por defecto si no se envían campos opcionales
     const nuevoReporte = await ReporteFaltante.create({
       id_usuario: idusuario,
       producto_solicitado,
@@ -32,6 +35,7 @@ exports.crearReporte = async (req, res) => {
 // Obtener reportes pendientes (Administrador y Cocinero)
 exports.obtenerReportes = async (req, res) => {
   try {
+    // Buscar solo reportes aún no resueltos junto con los datos del usuario que reportó
     const reportes = await ReporteFaltante.findAll({
       where: { resuelto: false },
       include: [
@@ -53,12 +57,15 @@ exports.obtenerReportes = async (req, res) => {
 exports.resolverReporte = async (req, res) => {
   try {
     const { id } = req.params;
+
+    // Buscar el reporte por su clave primaria antes de actualizarlo
     const reporte = await ReporteFaltante.findByPk(id);
 
     if (!reporte) {
       return res.status(404).json({ mensaje: 'Reporte no encontrado.' });
     }
 
+    // Marcar el reporte como resuelto para que deje de listarse como pendiente
     reporte.resuelto = true;
     await reporte.save();
 
