@@ -1,38 +1,16 @@
 const express = require('express');
 const router = express.Router();
-const productoController = require('../controllers/productoController');
 const { verificarToken, permitirRoles } = require('../middlewares/auth');
+const {
+  obtenerProductos,
+  crearOSumarProducto,
+  eliminarProducto,
+  obtenerHistorialCompras,
+} = require('../controllers/productoController');
 
-// Consultar inventario actual (todos los roles autenticados)
-router.get(
-  '/',
-  verificarToken,
-  permitirRoles('administrador', 'supervisor', 'nutricionista', 'cocinero'),
-  productoController.obtenerProductos
-);
-
-// Crear producto o sumar stock/compra (administrador y supervisor)
-router.post(
-  '/',
-  verificarToken,
-  permitirRoles('administrador', 'supervisor'),
-  productoController.crearProducto
-);
-
-// Eliminar producto del catálogo (administrador y supervisor)
-router.delete(
-  '/:id',
-  verificarToken,
-  permitirRoles('administrador', 'supervisor'),
-  productoController.eliminarProducto
-);
-
-// Obtener historial y resumen mensual de compras (administrador y supervisor)
-router.get(
-  '/compras',
-  verificarToken,
-  permitirRoles('administrador', 'supervisor'),
-  productoController.obtenerHistorialCompras
-);
+router.get('/', verificarToken, obtenerProductos);
+router.get('/compras', verificarToken, permitirRoles('administrador', 'supervisor'), obtenerHistorialCompras);
+router.post('/', verificarToken, permitirRoles('administrador', 'supervisor'), crearOSumarProducto);
+router.delete('/:id', verificarToken, permitirRoles('administrador', 'supervisor'), eliminarProducto);
 
 module.exports = router;

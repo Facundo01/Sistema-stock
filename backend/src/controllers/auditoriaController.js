@@ -1,46 +1,63 @@
-const Auditoria = require('../models/auditoria');
+const auditoria = require('../models/auditoria');
 const usuario = require('../models/usuario');
 
-// Helper reutilizable desde otros controladores para guardar un evento de auditoría
-// sin interrumpir la operación principal si ocurre un error menor de log.
-exports.registrarAuditoria = async ({ req, accion, modulo, detalle }) => {
+// Función interna reutilizable para registrar eventos categorizados en la caja negra del sistema
+const registrarAuditoria = async ({ req, categoria = 'GENERAL', accion, modulo, detalle }) => {
   try {
-    const idUsuario = req?.usuario?.id_usuario || req?.usuario?.id || null;
-    const rolUsuario = req?.usuario?.rol || 'desconocido';
+    const idUsuario = req?.usuario?.id_usuario || null;
+    const rolUsuario = req?.usuario?.rol || 'sistema';
+    let nombreUsuario = req?.usuario?.email || 'Sistema';
 
-    let nombreUsuario = req?.usuario?.nombre || req?.usuario?.email || null;
-    if (!nombreUsuario && idUsuario) {
-      const u = await usuario.findByPk(idUsuario, { attributes: ['name', 'surname', 'email'] });
-      if (u) {
-        nombreUsuario = `${u.name} ${u.surname}`.trim();
+    if (idUsuario) {
+      const userDB = await usuario.findByPk(idUsuario);
+      if (userDB) {
+        nombreUsuario = `${userDB.name} ${userDB.surname} (${userDB.email})`;
       }
     }
 
-    await Auditoria.create({
+    await auditoria.create({
       id_usuario: idUsuario,
       rol_usuario: rolUsuario,
-      nombre_usuario: nombreUsuario || 'Usuario del sistema',
+      nombre_usuario: nombreUsuario,
+      categoria,
       accion,
       modulo,
-      detalle
+      detalle,
     });
   } catch (error) {
-    console.error('Error al registrar evento en auditoría:', error);
+    console.error('Error al registrar auditoría:', error);
   }
 };
 
-// Endpoint GET /api/auditoria: devuelve el historial de auditoría ordenado del más reciente al más antiguo
-exports.obtenerAuditorias = async (req, res) => {
+// Lista el historial de auditoría con filtro opcional por categoría (?categoria=USUARIOS_SEGURIDAD)
+const obtenerAuditorias = async (req, res) => {
   try {
-    const registros = await Auditoria.findAll({
+    const { categoria } = req.query;
+    const where = {};
+    if (categoria && categoria !== 'TODAS') {
+      where.categoria = categoria;
+    }
+
+    const registros = await auditoria.findAll({
+      where,
       include: [
-        { model: usuario, attributes: ['name', 'surname', 'email', 'rol'] }
+        {
+          model: usuario,
+          attributes: ['id_usuario', 'name', 'surname', 'email', 'rol', 'activo'],
+        },
       ],
-      order: [['fecha_evento', 'DESC'], ['createdAt', 'DESC']]
+      order: [['fecha_evento', 'DESC']],
+      limit: 200,
     });
-    return res.status(200).json(registros);
+
+    res.json(registros);
   } catch (error) {
     console.error('Error al obtener auditorías:', error);
-    return res.status(500).json({ mensaje: 'Error interno del servidor al consultar auditoría.' });
+    res.status(500).json({ mensaje: 'Error al consultar el historial de auditoría.' });
   }
+};
+
+module.exports = {
+  registrarAuditoria,
+  obtenerAuditorias,
 };

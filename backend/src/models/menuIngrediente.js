@@ -3,44 +3,44 @@ const sequelize = require('../config/db');
 const menu = require('./menu');
 const producto = require('./producto');
 
-const menuIngrediente = sequelize.define('menuIngrediente', {
-  id_menu: {
+// Detalle de ingredientes y cantidades exactas (ej. 200 g de pollo, 30 g de arroz) por cada menú
+const menuIngrediente = sequelize.define('menu_ingrediente', {
+  id_menu_ingrediente: {
     type: DataTypes.INTEGER,
     primaryKey: true,
-    references: {
-      model: menu,
-      key: 'id_menu'
-    }
+    autoIncrement: true,
+  },
+  id_menu: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    references: { model: menu, key: 'id_menu' },
   },
   id_producto: {
     type: DataTypes.INTEGER,
-    primaryKey: true,
-    references: {
-      model: producto,
-      key: 'id_producto'
-    }
+    allowNull: false,
+    references: { model: producto, key: 'id_producto' },
   },
   cantidad_ingrediente: {
-    type: DataTypes.DECIMAL(10, 2),
-    allowNull: false
+    type: DataTypes.FLOAT,
+    allowNull: false,
+    defaultValue: 0,
   },
   unidad_medida: {
     type: DataTypes.STRING,
-    allowNull: false
-  }
+    allowNull: false,
+    defaultValue: 'g',
+  },
+  preparacion_nota: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
 }, {
   tableName: 'menu_ingredientes',
-  timestamps: true
+  timestamps: false,
 });
 
-// Relaciones N:N mediante la tabla intermedia menuIngrediente
-menu.belongsToMany(producto, { through: menuIngrediente, foreignKey: 'id_menu' });
-producto.belongsToMany(menu, { through: menuIngrediente, foreignKey: 'id_producto' });
-
-menu.hasMany(menuIngrediente, { foreignKey: 'id_menu' });
+menu.hasMany(menuIngrediente, { as: 'ingredientes', foreignKey: 'id_menu', onDelete: 'CASCADE' });
 menuIngrediente.belongsTo(menu, { foreignKey: 'id_menu' });
-
-producto.hasMany(menuIngrediente, { foreignKey: 'id_producto' });
 menuIngrediente.belongsTo(producto, { foreignKey: 'id_producto' });
 
 module.exports = menuIngrediente;

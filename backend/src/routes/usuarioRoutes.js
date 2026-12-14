@@ -1,41 +1,30 @@
 const express = require('express');
 const router = express.Router();
-const usuarioController = require('../controllers/usuarioController');
 const { verificarToken, permitirRoles } = require('../middlewares/auth');
+const {
+  loginUsuario,
+  obtenerMiPerfil,
+  actualizarMiPerfil,
+  cambiarMiPassword,
+  obtenerUsuarios,
+  registrarUsuario,
+  editarUsuarioPorAdmin,
+  resetearPasswordTemporal,
+  eliminarUsuario,
+} = require('../controllers/usuarioController');
 
-// Registrar nuevo personal: solo el administrador puede crear cuentas de personal
-router.post(
-  '/registro',
-  verificarToken,
-  permitirRoles('administrador'),
-  usuarioController.registrarusuario
-);
+router.post('/login', loginUsuario);
 
-// Autenticación de usuario y emisión de token JWT
-router.post('/login', usuarioController.loginusuario);
+// Rutas de perfil propio para cualquier rol autenticado (estilo cuenta personal)
+router.get('/mi-perfil', verificarToken, obtenerMiPerfil);
+router.put('/mi-perfil', verificarToken, actualizarMiPerfil);
+router.put('/mi-password', verificarToken, cambiarMiPassword);
 
-// Obtener listado de personal: habilitado para administrador y supervisor
-router.get(
-  '/',
-  verificarToken,
-  permitirRoles('administrador', 'supervisor'),
-  usuarioController.obtenerusuarios
-);
-
-// Eliminar usuario: solo el administrador (la regla de negocio impide borrar administradores o a sí mismo)
-router.delete(
-  '/:id',
-  verificarToken,
-  permitirRoles('administrador'),
-  usuarioController.eliminarusuario
-);
-
-// Restablecer contraseña de un usuario: solo el administrador
-router.put(
-  '/:id/reset-password',
-  verificarToken,
-  permitirRoles('administrador'),
-  usuarioController.resetearPassword
-);
+// Rutas de administración de cuentas (solo administrador)
+router.get('/', verificarToken, permitirRoles('administrador'), obtenerUsuarios);
+router.post('/registro', verificarToken, permitirRoles('administrador'), registrarUsuario);
+router.put('/:id', verificarToken, permitirRoles('administrador'), editarUsuarioPorAdmin);
+router.put('/:id/reset-password', verificarToken, permitirRoles('administrador'), resetearPasswordTemporal);
+router.delete('/:id', verificarToken, permitirRoles('administrador'), eliminarUsuario);
 
 module.exports = router;

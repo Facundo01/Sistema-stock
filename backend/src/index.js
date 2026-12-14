@@ -1,13 +1,23 @@
-// ARCHIVO PRINCIPAL DEL BACKEND (index.js)
-
+// ARCHIVO PRINCIPAL DEL BACKEND 
+// Importa Express, el framework para crear el servidor web y las rutas HTTP.
 const express = require('express');
+
+// Importa CORS, un middleware que permite que el frontend (otro puerto/dominio) 
+// haga peticiones a este backend.
 const cors = require('cors');
+
+// Carga las variables del archivo oculto '.env' hacia 'process.env'
 require('dotenv').config();
 
+// Importa la conexión híbrida a PostgreSQL (Supabase Nube con respaldo automático Local)
 const sequelize = require('./config/db');
+const { conectarBaseDeDatos, obtenerModoBD } = require('./config/db');
 
 // Importación de modelos para asegurar su registro en Sequelize antes de sincronizar
 const usuario = require('./models/usuario');
+
+// Ejecuta el código de cada archivo de modelo para que Sequelize los registre 
+// en memoria y conozca sus tablas y relaciones antes de sincronizar:
 require('./models/producto');
 require('./models/compra');
 require('./models/auditoria');
@@ -20,6 +30,7 @@ require('./models/planillaRacion');
 require('./models/planillaSector');
 require('./models/detallePlanillaMenu');
 require('./models/paciente');
+require('./models/historialPaciente');
 require('./models/reporteFaltante');
 
 const bcrypt = require('bcryptjs');
@@ -30,7 +41,18 @@ const PORT = process.env.PORT || 3000;
 app.use(cors());
 app.use(express.json());
 
-// Registro de rutas REST
+// Endpoint informativo para verificar en tiempo real si el servidor corre en NUBE o LOCAL
+app.get('/api/sistema/estado', (req, res) => {
+  res.json({
+    estado: 'activo',
+    modo_bd: obtenerModoBD(),
+    mensaje: obtenerModoBD() === 'NUBE'
+      ? 'Conectado a Supabase (Nube)'
+      : 'Conectado a PostgreSQL Local (Modo sin internet)',
+  });
+});
+
+// Registro de rutas REST (manteniendo la estructura de carpetas original)
 app.use('/api/usuarios', require('./routes/usuarioRoutes'));
 app.use('/api/productos', require('./routes/productoRoutes'));
 app.use('/api/auditoria', require('./routes/auditoriaRoutes'));
@@ -45,7 +67,7 @@ app.use('/api/detalle-planilla-menu', require('./routes/detallePlanillaMenuRoute
 app.use('/api/pacientes', require('./routes/pacienteRoutes'));
 app.use('/api/reportes', require('./routes/reporteFaltanteRoutes'));
 
-// Siembra inicial de usuarios de prueba si no existen
+// Siembra inicial de usuarios de prueba si no existen en la base activa (Nube o Local)
 const crearusuariosPorDefecto = async () => {
   try {
     const salt = await bcrypt.genSalt(10);
@@ -56,10 +78,12 @@ const crearusuariosPorDefecto = async () => {
       await usuario.create({
         name: 'Administrador',
         surname: 'General',
+        dni: '10000001',
+        celular: '3873000001',
         email: 'admin@hospital.com',
         password: passwordHash,
         rol: 'administrador',
-        activo: true
+        activo: true,
       });
       console.log('[SEED] Admin creado: admin@hospital.com / 123');
     }
@@ -69,10 +93,12 @@ const crearusuariosPorDefecto = async () => {
       await usuario.create({
         name: 'Laura',
         surname: 'Méndez',
+        dni: '10000002',
+        celular: '3873000002',
         email: 'supervisor@hospital.com',
         password: passwordHash,
         rol: 'supervisor',
-        activo: true
+        activo: true,
       });
       console.log('[SEED] Supervisor creado: supervisor@hospital.com / 123');
     }
@@ -82,10 +108,13 @@ const crearusuariosPorDefecto = async () => {
       await usuario.create({
         name: 'Ana',
         surname: 'Gómez',
+        dni: '10000003',
+        celular: '3873000003',
+        matricula: 'MP-4521',
         email: 'nutricionista@hospital.com',
         password: passwordHash,
         rol: 'nutricionista',
-        activo: true
+        activo: true,
       });
       console.log('[SEED] Nutricionista creado: nutricionista@hospital.com / 123');
     }
@@ -95,10 +124,12 @@ const crearusuariosPorDefecto = async () => {
       await usuario.create({
         name: 'Carlos',
         surname: 'Pérez',
+        dni: '10000004',
+        celular: '3873000004',
         email: 'cocinero@hospital.com',
         password: passwordHash,
         rol: 'cocinero',
-        activo: true
+        activo: true,
       });
       console.log('[SEED] Cocinero creado: cocinero@hospital.com / 123');
     }
@@ -107,16 +138,19 @@ const crearusuariosPorDefecto = async () => {
   }
 };
 
-// Sincronización de modelos con PostgreSQL y arranque del servidor
-sequelize
-  .sync({ alter: true })
-  .then(async () => {
-    console.log('Base de datos conectada y sincronizada correctamente.');
+// Conexión híbrida, sincronización de modelos con PostgreSQL y arranque del servidor
+const iniciarServidor = async () => {
+  try {
+    const { mode } = await conectarBaseDeDatos();
+    await sequelize.sync({ alter: true });
+    console.log(`Base de datos (${mode}) conectada y sincronizada correctamente.`);
     await crearusuariosPorDefecto();
     app.listen(PORT, () => {
-      console.log(`Servidor corriendo en el puerto ${PORT}`);
+      console.log(`Servidor corriendo en el puerto ${PORT} [Modo BD: ${mode}]`);
     });
-  })
-  .catch((err) => {
-    console.error('No se pudo conectar a la base de datos:', err);
-  });
+  } catch (err) {
+    console.error('No se pudo conectar a ninguna base de datos (ni Nube ni Local):', err);
+  }
+};
+
+iniciarServidor();

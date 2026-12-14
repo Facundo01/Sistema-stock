@@ -1,59 +1,57 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/db');
-const Producto = require('./producto');
+const producto = require('./producto');
 const usuario = require('./usuario');
 
-// Modelo Sequelize para registrar cada compra o ingreso de stock al inventario.
-// Permite construir el historial de compras y el resumen mensual por producto/unidad.
-const Compra = sequelize.define(
-  'Compra',
-  {
-    id_compra: {
-      type: DataTypes.INTEGER,
-      primaryKey: true,
-      autoIncrement: true
-    },
-    id_producto: {
-      type: DataTypes.INTEGER,
-      allowNull: false
-    },
-    id_usuario: {
-      type: DataTypes.INTEGER,
-      allowNull: true
-    },
-    cantidad_ingresada: {
-      type: DataTypes.FLOAT,
-      allowNull: false
-    },
-    unidad_base: {
-      type: DataTypes.STRING,
-      allowNull: false
-    },
-    stock_minimo_aplicado: {
-      type: DataTypes.FLOAT,
-      allowNull: false,
-      defaultValue: 0
-    },
-    observacion: {
-      type: DataTypes.STRING,
-      allowNull: true
-    },
-    fecha_compra: {
-      type: DataTypes.DATE,
-      defaultValue: DataTypes.NOW
-    }
+// Registro histórico de cada ingreso de mercadería vinculado a su lote FIFO
+const compra = sequelize.define('compra', {
+  id_compra: {
+    type: DataTypes.INTEGER,
+    primaryKey: true,
+    autoIncrement: true,
   },
-  {
-    tableName: 'compras',
-    timestamps: true
-  }
-);
+  id_producto: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    references: { model: producto, key: 'id_producto' },
+  },
+  id_usuario: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    references: { model: usuario, key: 'id_usuario' },
+  },
+  numero_lote: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  fecha_vencimiento: {
+    type: DataTypes.DATEONLY,
+    allowNull: true,
+  },
+  cantidad_ingresada: {
+    type: DataTypes.FLOAT,
+    allowNull: false,
+  },
+  unidad_base: {
+    type: DataTypes.STRING,
+    allowNull: false,
+  },
+  observacion: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  fecha_compra: {
+    type: DataTypes.DATE,
+    defaultValue: DataTypes.NOW,
+  },
+}, {
+  tableName: 'compras',
+  timestamps: false,
+});
 
-// Asociaciones para traer datos del producto y del usuario que registró el ingreso
-Compra.belongsTo(Producto, { foreignKey: 'id_producto', constraints: false });
-Producto.hasMany(Compra, { foreignKey: 'id_producto', constraints: false });
+producto.hasMany(compra, { foreignKey: 'id_producto' });
+compra.belongsTo(producto, { foreignKey: 'id_producto' });
+usuario.hasMany(compra, { foreignKey: 'id_usuario' });
+compra.belongsTo(usuario, { foreignKey: 'id_usuario' });
 
-Compra.belongsTo(usuario, { foreignKey: 'id_usuario', targetKey: 'id_usuario', constraints: false });
-usuario.hasMany(Compra, { foreignKey: 'id_usuario', constraints: false });
-
-module.exports = Compra;
+module.exports = compra;

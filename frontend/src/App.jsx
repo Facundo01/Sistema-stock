@@ -1,1994 +1,2148 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import './App.css';
+import './index.css';
 
-// Patologías clínicas predefinidas para categorizar el censo de pacientes
-const PATOLOGIAS_PREDEFINIDAS = [
-  'Ninguna / General',
-  'Diabetes',
-  'Hipertensión / Hiposódica',
-  'Cuadro Gastrointestinal (Diarrea / Blanda)',
-  'Celiaquía (Libre de TACC)',
-  'Post-Operatorio / Líquida',
-  'Insuficiencia Renal',
-  'Otra (Ver observaciones)'
-];
-
-// Base URL del backend: usa VITE_API_URL si está definida (producción/entorno) o localhost:3000 en desarrollo
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-
-// Contenido de Ayuda y Preguntas Frecuentes (FAQ) segmentado por rol de usuario
-const AYUDA_POR_ROL = {
-  administrador: {
-    titulo: 'Centro de Ayuda — Administrador',
-    intro: 'Gestiona el personal, los permisos operativos, el catálogo de insumos, los pacientes, los historiales y la auditoría.',
-    botones: [
-      {
-        boton: 'Registrar Ingreso de Paciente',
-        uso: 'Da de alta a un paciente internado con habitación, cama, patología y observaciones dietarias.'
-      },
-      {
-        boton: 'Guardar / Sumar Stock',
-        uso: 'Crea un producto nuevo o suma cantidades a uno existente y registra el ingreso en el historial de compras.'
-      },
-      {
-        boton: 'Eliminar (en Inventario)',
-        uso: 'Quita un producto del catálogo base y deja constancia en la auditoría.'
-      },
-      {
-        boton: 'Crear Personal / Resetear Clave / Eliminar',
-        uso: 'Crea cuentas (cocinero, nutricionista, supervisor o administrador), cambia claves o elimina personal no administrador.'
-      },
-      {
-        boton: 'Marcar Resuelto',
-        uso: 'Cierra un reporte de faltante enviado desde cocina y registra el evento en auditoría.'
-      }
-    ],
-    faq: [
-      {
-        q: '¿Por qué no aparece o falla eliminar a un usuario administrador?',
-        a: 'Por seguridad y regla de negocio, los usuarios con rol administrador no pueden eliminarse entre sí ni a sí mismos.'
-      },
-      {
-        q: '¿En qué se diferencia el Supervisor del Administrador?',
-        a: 'El Supervisor puede gestionar pacientes, stock/compras, eliminar productos, resolver reportes y consultar historiales/auditoría, pero no puede crear ni eliminar usuarios ni cambiar contraseñas.'
-      },
-      {
-        q: '¿Dónde veo lo comprado en el mes y lo consumido por día o mes?',
-        a: 'En las secciones inferiores de Historial y Resumen de Compras (mensual) e Historial y Resúmenes de Consumo/Merma (diario y mensual).'
-      }
-    ]
-  },
-  supervisor: {
-    titulo: 'Centro de Ayuda — Supervisor',
-    intro: 'Supervisa el censo de pacientes, el stock y las compras, los reportes de cocina, los consumos/mermas y la auditoría.',
-    botones: [
-      {
-        boton: 'Registrar Ingreso de Paciente / Dar Alta / Eliminar',
-        uso: 'Administra ingresos y altas/bajas de pacientes internados; cada acción queda registrada en auditoría.'
-      },
-      {
-        boton: 'Guardar / Sumar Stock y Eliminar Producto',
-        uso: 'Registra compras/ingresos de stock o elimina productos del inventario, quedando asentado en compras y auditoría.'
-      },
-      {
-        boton: 'Marcar Resuelto',
-        uso: 'Atiende y cierra reportes de faltantes de cocina una vez cubiertos o verificados.'
-      },
-      {
-        boton: 'Actualizar Datos',
-        uso: 'Sincroniza en tiempo real pacientes, stock, compras, consumos, reportes y auditoría.'
-      }
-    ],
-    faq: [
-      {
-        q: '¿Puedo crear usuarios o restablecer contraseñas como Supervisor?',
-        a: 'No. La gestión de cuentas de personal y claves corresponde exclusivamente al Administrador.'
-      },
-      {
-        q: '¿Quedan grabados los cambios que hago como Supervisor?',
-        a: 'Sí. Altas/bajas de pacientes, ingresos/eliminaciones de productos y resolución de reportes quedan registrados en la Auditoría.'
-      }
-    ]
-  },
-  nutricionista: {
-    titulo: 'Centro de Ayuda — Nutricionista',
-    intro: 'Consulta el censo por patología y asigna o actualiza las dietas diarias de cada paciente internado.',
-    botones: [
-      {
-        boton: 'Tarjetas de Patología y Botón "Mostrar Todos"',
-        uso: 'Filtra rápidamente los pacientes según su patología clínica (ej. Diabetes, Celiaquía, Hiposódica).'
-      },
-      {
-        boton: 'Asignar Dieta del Día al Paciente',
-        uso: 'Guarda el protocolo nutricional y el detalle de comida para el paciente seleccionado.'
-      },
-      {
-        boton: 'Actualizar / Eliminar Dieta',
-        uso: 'Elimina una dieta asignada para reemplazarla por una nueva prescripción.'
-      }
-    ],
-    faq: [
-      {
-        q: '¿Cómo asigno un menú a un paciente específico?',
-        a: 'En "Módulo de Nutrición", elegí al paciente en el desplegable, seleccioná el protocolo de dieta, escribí el detalle y pulsá "Asignar Dieta del Día al Paciente".'
-      },
-      {
-        q: '¿Puedo ver los insumos disponibles antes de planificar?',
-        a: 'Sí, al final de la pantalla tenés el "Inventario Actual en Stock" con las cantidades y unidades vigentes.'
-      }
-    ]
-  },
-  cocinero: {
-    titulo: 'Centro de Ayuda — Cocinero',
-    intro: 'Consulta las dietas del día y el censo, registra consumos o mermas de cocina y reporta faltantes.',
-    botones: [
-      {
-        boton: 'Procesar Operación',
-        uso: 'Descuenta del stock la cantidad usada en preparación o reportada como merma/descarte (ej. producto dañado o plagas).'
-      },
-      {
-        boton: 'Enviar Reporte al Administrador',
-        uso: 'Envía una solicitud o aviso de faltante indicando producto, cantidad aproximada, urgencia y observación.'
-      },
-      {
-        boton: 'Actualizar Datos',
-        uso: 'Refresca el stock actual, las dietas del día y el censo de pacientes.'
-      }
-    ],
-    faq: [
-      {
-        q: '¿Qué diferencia hay entre "Preparación de Menú Diario" y "MERMA / DESCARTE"?',
-        a: 'Ambos descuentan stock del inventario, pero la opción de Merma identifica pérdidas o descartes para el resumen diario y mensual.'
-      },
-      {
-        q: '¿Qué pasa si ingreso una cantidad mayor al stock disponible?',
-        a: 'El sistema bloquea la operación y te informa el stock actual disponible para evitar saldos negativos.'
-      }
-    ]
-  }
-};
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 
 function App() {
-  // Estado de sesión del usuario autenticado
-  const [usuario, setUsuario] = useState(null);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [errorLogin, setErrorLogin] = useState('');
+  // --- AUTENTICACIÓN Y SESIÓN ---
+  const [token, setToken] = useState(localStorage.getItem('token') || '');
+  const [usuarioActual, setUsuarioActual] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('usuario')) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [loginForm, setLoginForm] = useState({ email: '', password: '' });
+  const [modoBD, setModoBD] = useState('NUBE');
 
-  // Estado del Centro de Ayuda / FAQ (se abre con F1 o con el botón de Ayuda)
-  const [ayudaAbierta, setAyudaAbierta] = useState(false);
+  // --- NAVEGACIÓN Y FEEDBACK ---
+  const [tabActiva, setTabActiva] = useState('inicio');
+  const [mensaje, setMensaje] = useState({ texto: '', tipo: '' });
+  const [cargando, setCargando] = useState(false);
+  const [mostrarAyudaF1, setMostrarAyudaF1] = useState(false);
   const [busquedaAyuda, setBusquedaAyuda] = useState('');
 
-  // Listados principales sincronizados con el backend
+  // --- DATOS DEL SISTEMA ---
   const [productos, setProductos] = useState([]);
-  const [menus, setMenus] = useState([]);
-  const [usuariosLista, setUsuariosLista] = useState([]);
+  const [comprasData, setComprasData] = useState({ compras: [], resumenMensual: [] });
+  const [consumosData, setConsumosData] = useState({ consumos: [], resumenDiario: [], resumenMensual: [] });
   const [pacientes, setPacientes] = useState([]);
+  const [menus, setMenus] = useState([]);
   const [reportes, setReportes] = useState([]);
+  const [auditorias, setAuditorias] = useState([]);
+  const [usuariosLista, setUsuariosLista] = useState([]);
 
-  // Historiales y resúmenes (compras, consumos/mermas y auditoría)
-  const [comprasHistorial, setComprasHistorial] = useState([]);
-  const [resumenComprasMensual, setResumenComprasMensual] = useState([]);
-  const [consumosHistorial, setConsumosHistorial] = useState([]);
-  const [resumenConsumoDiario, setResumenConsumoDiario] = useState([]);
-  const [resumenConsumoMensual, setResumenConsumoMensual] = useState([]);
-  const [auditoriaLista, setAuditoriaLista] = useState([]);
+  // --- BUSCADORES Y FILTROS ---
+  const [buscarProducto, setBuscarProducto] = useState('');
+  const [filtroCatProducto, setFiltroCatProducto] = useState('TODAS');
+  const [buscarPaciente, setBuscarPaciente] = useState('');
+  const [verPacientesAlta, setVerPacientesAlta] = useState(false);
+  const [filtroEstadoMenu, setFiltroEstadoMenu] = useState('TODOS');
+  const [filtroCatAuditoria, setFiltroCatAuditoria] = useState('TODAS');
+  const [buscarUsuario, setBuscarUsuario] = useState('');
 
-  // Filtro interactivo para la vista categórica de pacientes
-  const [filtroPatologia, setFiltroPatologia] = useState('TODAS');
-
-  // Formulario de Productos / Compras (Administrador y Supervisor)
-  const [formDataProducto, setFormDataProducto] = useState({
+  // --- FORMULARIO PRODUCTO / LOTE FIFO ---
+  const [prodForm, setProdForm] = useState({
     nombre_producto: '',
+    categoria: 'INDUSTRIAL',
     descripcion: '',
-    stock_minimo: '',
-    stock_actual: '',
-    unidad_base: '',
-    observacion: ''
+    unidad_base: 'kg',
+    stock_minimo: 5,
+    cantidad_ingresada: '',
+    numero_lote: '',
+    fecha_vencimiento: '',
+    es_natural_sin_vencimiento: false,
+    proveedor_origen: '',
+    observacion: '',
   });
-  const [mensajeProducto, setMensajeProducto] = useState('');
 
-  // Formulario de Personal (Administrador)
-  const [formDataUser, setFormDataUser] = useState({
-    name: '',
-    surname: '',
-    dni: '',
-    email: '',
-    password: '',
-    rol: 'cocinero'
+  // --- FORMULARIO CONSUMO / MERMA MANUAL ---
+  const [consumoForm, setConsumoForm] = useState({
+    id_producto: '',
+    cantidad_consumida: '',
+    unidad_consumo: 'kg',
+    motivo: 'Preparación en cocina',
   });
-  const [mensajeUser, setMensajeUser] = useState('');
 
-  // Formulario de Pacientes (Administrador y Supervisor)
-  const [formDataPaciente, setFormDataPaciente] = useState({
+  // --- FORMULARIO REPORTE MANUAL ---
+  const [reporteForm, setReporteForm] = useState({
+    producto_solicitado: '',
+    cantidad_necesaria: '',
+    urgencia: 'MEDIA',
+    observacion: '',
+  });
+
+  // --- FORMULARIO PACIENTE + ACOMPAÑANTE ---
+  const [pacienteEditandoId, setPacienteEditandoId] = useState(null);
+  const [pacienteForm, setPacienteForm] = useState({
     nombre: '',
     apellido: '',
     dni: '',
-    patologia: 'Ninguna / General',
+    celular: '',
+    patologia: 'General',
     observaciones: '',
     habitacion: '',
     cama: '',
-    acompanante: ''
+    acompanante: '',
+    acompanante_dni: '',
+    acompanante_celular: '',
+    acompanante_parentesco: '',
   });
-  const [mensajePaciente, setMensajePaciente] = useState('');
+  const [historialPacienteModal, setHistorialPacienteModal] = useState(null);
 
-  // Formulario de Menús (Nutricionista)
-  const [formDataMenu, setFormDataMenu] = useState({
+  // --- FORMULARIO RECETA DEL NUTRICIONISTA ---
+  const [menuForm, setMenuForm] = useState({
     id_paciente: '',
+    fecha_menu: new Date().toISOString().slice(0, 10),
+    turno_comida: 'ALMUERZO',
     nombre_menu: '',
-    descripcion_dieta: ''
+    descripcion_dieta: '',
   });
-  const [mensajeMenu, setMensajeMenu] = useState('');
-
-  // Formulario de Consumo / Merma (Cocinero)
-  const [formDataConsumo, setFormDataConsumo] = useState({
+  const [ingredienteTemp, setIngredienteTemp] = useState({
     id_producto: '',
-    cantidad_consumida: '',
-    unidad_consumo: '',
-    motivo: 'Preparación en cocina'
+    cantidad_ingrediente: '',
+    unidad_medida: 'g',
+    preparacion_nota: '',
   });
-  const [mensajeConsumo, setMensajeConsumo] = useState('');
+  const [ingredientesReceta, setIngredientesReceta] = useState([]);
 
-  // Formulario de Reporte de Faltantes (Cocinero)
-  const [formDataReporte, setFormDataReporte] = useState({
-    producto_solicitado: '',
-    cantidad_necesaria: '',
-    urgencia: 'Normal',
-    observacion: ''
+  // --- FORMULARIO MI CUENTA (ESTILO RED SOCIAL) ---
+  const [perfilForm, setPerfilForm] = useState({
+    name: '',
+    surname: '',
+    dni: '',
+    celular: '',
+    matricula: '',
+    avatar_color: '#2563eb',
   });
-  const [mensajeReporte, setMensajeReporte] = useState('');
+  const [passForm, setPassForm] = useState({
+    password_actual: '',
+    password_nueva: '',
+    password_confirmar: '',
+  });
 
-  // Atajo de teclado F1: intercepta la ayuda del navegador y abre el Centro de Ayuda de la app
+  // --- FORMULARIO ADMIN USUARIOS ---
+  const [usuarioEditandoId, setUsuarioEditandoId] = useState(null);
+  const [nuevoUsuarioForm, setNuevoUsuarioForm] = useState({
+    name: '',
+    surname: '',
+    dni: '',
+    celular: '',
+    matricula: '',
+    email: '',
+    password: '',
+    rol: 'cocinero',
+  });
+  const [resetPassModal, setResetPassModal] = useState({ abierto: false, user: null, password_temporal: '' });
+
+  const notificar = (texto, tipo = 'ok') => {
+    setMensaje({ texto, tipo });
+    setTimeout(() => setMensaje({ texto: '', tipo: '' }), 6000);
+  };
+
+  const authHeaders = useCallback(
+    () => ({ headers: { Authorization: `Bearer ${token}` } }),
+    [token]
+  );
+
+  // Atajo global F1 para Ayuda Contextual y Esc para cerrar modales
   useEffect(() => {
-    const manejarTecla = (e) => {
+    const handleKeyDown = (e) => {
       if (e.key === 'F1') {
         e.preventDefault();
-        setAyudaAbierta((prev) => !prev);
+        setMostrarAyudaF1((prev) => !prev);
       } else if (e.key === 'Escape') {
-        setAyudaAbierta(false);
+        setMostrarAyudaF1(false);
+        setHistorialPacienteModal(null);
+        setResetPassModal({ abierto: false, user: null, password_temporal: '' });
       }
     };
-    window.addEventListener('keydown', manejarTecla);
-    return () => window.removeEventListener('keydown', manejarTecla);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Carga los datos permitidos según el rol del usuario autenticado
-  const cargarDatos = async (token, rolActual) => {
-    const config = { headers: { Authorization: `Bearer ${token}` } };
+  // Verifica estado de la base de datos (NUBE vs LOCAL)
+  const consultarEstadoSistema = useCallback(async () => {
     try {
-      const [resProd, resMenu, resPacientes] = await Promise.all([
-        axios.get(`${API_URL}/api/productos`, config),
-        axios.get(`${API_URL}/api/menus`, config),
-        axios.get(`${API_URL}/api/pacientes`, config)
+      const res = await axios.get(`${API_URL}/sistema/estado`);
+      setModoBD(res.data.modo_bd || 'NUBE');
+    } catch {
+      setModoBD('LOCAL');
+    }
+  }, []);
+
+  useEffect(() => {
+    consultarEstadoSistema();
+  }, [consultarEstadoSistema]);
+
+  // Carga inicial de datos al autenticar
+  const cargarDatosGenerales = useCallback(async () => {
+    if (!token || !usuarioActual) return;
+    try {
+      const [resProd, resPac, resMenus, resRep, resCons] = await Promise.all([
+        axios.get(`${API_URL}/productos`, authHeaders()),
+        axios.get(`${API_URL}/pacientes?incluir_altas=${verPacientesAlta}`, authHeaders()),
+        axios.get(`${API_URL}/menus`, authHeaders()),
+        axios.get(`${API_URL}/reportes`, authHeaders()),
+        axios.get(`${API_URL}/consumos`, authHeaders()),
       ]);
       setProductos(resProd.data);
-      setMenus(resMenu.data);
-      setPacientes(resPacientes.data);
+      setPacientes(resPac.data);
+      setMenus(resMenus.data);
+      setReportes(resRep.data);
+      setConsumosData(resCons.data);
 
-      // Reportes y consumos/mermas (con resúmenes diario y mensual)
-      if (['administrador', 'supervisor', 'cocinero'].includes(rolActual)) {
-        const resReportes = await axios.get(`${API_URL}/api/reportes`, config);
-        setReportes(resReportes.data);
-      } else {
-        setReportes([]);
-      }
-
-      const resConsumos = await axios.get(`${API_URL}/api/consumos`, config);
-      if (Array.isArray(resConsumos.data)) {
-        setConsumosHistorial(resConsumos.data);
-        setResumenConsumoDiario([]);
-        setResumenConsumoMensual([]);
-      } else {
-        setConsumosHistorial(resConsumos.data.consumos || []);
-        setResumenConsumoDiario(resConsumos.data.resumenDiario || []);
-        setResumenConsumoMensual(resConsumos.data.resumenMensual || []);
-      }
-
-      // Historial/resumen de compras y auditoría para Administrador y Supervisor
-      if (['administrador', 'supervisor'].includes(rolActual)) {
-        const [resCompras, resAuditoria] = await Promise.all([
-          axios.get(`${API_URL}/api/productos/compras`, config),
-          axios.get(`${API_URL}/api/auditoria`, config)
+      if (['administrador', 'supervisor'].includes(usuarioActual.rol)) {
+        const [resComp, resAud] = await Promise.all([
+          axios.get(`${API_URL}/productos/compras`, authHeaders()),
+          axios.get(`${API_URL}/auditoria?categoria=${filtroCatAuditoria}`, authHeaders()),
         ]);
-        setComprasHistorial(resCompras.data.compras || []);
-        setResumenComprasMensual(resCompras.data.resumenMensual || []);
-        setAuditoriaLista(resAuditoria.data || []);
-      } else {
-        setComprasHistorial([]);
-        setResumenComprasMensual([]);
-        setAuditoriaLista([]);
+        setComprasData(resComp.data);
+        setAuditorias(resAud.data);
       }
 
-      // Listado de usuarios solo para Administrador y Supervisor
-      if (['administrador', 'supervisor'].includes(rolActual)) {
-        const resUsers = await axios.get(`${API_URL}/api/usuarios`, config);
+      if (usuarioActual.rol === 'administrador') {
+        const resUsers = await axios.get(`${API_URL}/usuarios`, authHeaders());
         setUsuariosLista(resUsers.data);
-      } else {
-        setUsuariosLista([]);
       }
     } catch (error) {
-      console.error('Error al sincronizar datos:', error);
+      if (error.response?.status === 401) {
+        cerrarSesion();
+      }
     }
-  };
+  }, [token, usuarioActual, authHeaders, verPacientesAlta, filtroCatAuditoria]);
 
-  // Restaura sesión guardada en localStorage al recargar
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    const rol = localStorage.getItem('rol');
-    const userEmail = localStorage.getItem('email');
-    const userName = localStorage.getItem('nombre');
-
-    if (token && rol) {
-      setUsuario({ email: userEmail, rol, token, nombre: userName || 'Usuario' });
-      cargarDatos(token, rol);
+    if (token && usuarioActual) {
+      setPerfilForm({
+        name: usuarioActual.name || '',
+        surname: usuarioActual.surname || '',
+        dni: usuarioActual.dni || '',
+        celular: usuarioActual.celular || '',
+        matricula: usuarioActual.matricula || '',
+        avatar_color: usuarioActual.avatar_color || '#2563eb',
+      });
+      if (usuarioActual.debe_cambiar_password) {
+        setTabActiva('mi-cuenta');
+      } else if (usuarioActual.rol === 'cocinero') {
+        setTabActiva('cocina');
+      } else if (usuarioActual.rol === 'nutricionista') {
+        setTabActiva('nutricion');
+      } else {
+        setTabActiva('inventario');
+      }
+      cargarDatosGenerales();
     }
-  }, []);
+  }, [token, usuarioActual, cargarDatosGenerales]);
 
-  // Autenticación contra el backend
+  // --- LOGIN / LOGOUT ---
   const handleLogin = async (e) => {
     e.preventDefault();
-    setErrorLogin('');
+    setCargando(true);
     try {
-      const response = await axios.post(`${API_URL}/api/usuarios/login`, { email, password });
-      const { token, usuario: datosUsuario } = response.data;
-      const nombreCompleto = `${datosUsuario.name} ${datosUsuario.surname}`;
-
-      localStorage.setItem('token', token);
-      localStorage.setItem('rol', datosUsuario.rol);
-      localStorage.setItem('email', datosUsuario.email);
-      localStorage.setItem('nombre', nombreCompleto);
-
-      setUsuario({
-        email: datosUsuario.email,
-        rol: datosUsuario.rol,
-        token,
-        nombre: nombreCompleto
-      });
-      cargarDatos(token, datosUsuario.rol);
-    } catch (err) {
-      setErrorLogin(err.response?.data?.mensaje || 'Error al iniciar sesión');
+      const res = await axios.post(`${API_URL}/usuarios/login`, loginForm);
+      localStorage.setItem('token', res.data.token);
+      localStorage.setItem('usuario', JSON.stringify(res.data.usuario));
+      setToken(res.data.token);
+      setUsuarioActual(res.data.usuario);
+      consultarEstadoSistema();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al iniciar sesión.', 'error');
+    } finally {
+      setCargando(false);
     }
   };
 
-  // Limpia sesión y estados en memoria
-  const handleLogout = () => {
-    localStorage.clear();
-    setUsuario(null);
-    setAyudaAbierta(false);
-    setProductos([]);
-    setMenus([]);
-    setUsuariosLista([]);
-    setPacientes([]);
-    setReportes([]);
-    setComprasHistorial([]);
-    setResumenComprasMensual([]);
-    setConsumosHistorial([]);
-    setResumenConsumoDiario([]);
-    setResumenConsumoMensual([]);
-    setAuditoriaLista([]);
+  const cerrarSesion = () => {
+    localStorage.removeItem('token');
+    localStorage.removeItem('usuario');
+    setToken('');
+    setUsuarioActual(null);
   };
 
-  // --- FUNCIONES PRODUCTOS / COMPRAS (ADMINISTRADOR Y SUPERVISOR) ---
-  const handleCrearProducto = async (e) => {
+  // --- ACCIONES INVENTARIO FIFO ---
+  const handleGuardarProductoFIFO = async (e) => {
     e.preventDefault();
     try {
-      const res = await axios.post(`${API_URL}/api/productos`, formDataProducto, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      setMensajeProducto(res.data.mensaje);
-      setFormDataProducto({
+      const res = await axios.post(`${API_URL}/productos`, prodForm, authHeaders());
+      notificar(res.data.mensaje, 'ok');
+      setProdForm({
         nombre_producto: '',
+        categoria: 'INDUSTRIAL',
         descripcion: '',
-        stock_minimo: '',
-        stock_actual: '',
-        unidad_base: '',
-        observacion: ''
+        unidad_base: 'kg',
+        stock_minimo: 5,
+        cantidad_ingresada: '',
+        numero_lote: '',
+        fecha_vencimiento: '',
+        es_natural_sin_vencimiento: false,
+        proveedor_origen: '',
+        observacion: '',
       });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      setMensajeProducto(err.response?.data?.mensaje || 'Error al registrar producto');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al guardar ingreso FIFO.', 'error');
     }
   };
 
-  const handleEliminarProducto = async (id_producto, nombreProd) => {
-    if (!window.confirm(`¿Eliminar "${nombreProd}" del catálogo de productos?`)) return;
+  const handleEliminarProducto = async (id, nombre) => {
+    if (!window.confirm(`¿Eliminar "${nombre}" del inventario?`)) return;
     try {
-      await axios.delete(`${API_URL}/api/productos/${id_producto}`, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      alert(err.response?.data?.mensaje || 'Error al eliminar el producto');
+      const res = await axios.delete(`${API_URL}/productos/${id}`, authHeaders());
+      notificar(res.data.mensaje, 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'No se pudo eliminar el producto.', 'error');
     }
   };
 
-  // --- FUNCIONES ADMINISTRADOR DE PERSONAL ---
-  const handleCrearUsuario = async (e) => {
+  // --- ACCIONES NUTRICIONISTA (RECETARIO) ---
+  const agregarIngredienteAReceta = () => {
+    if (!ingredienteTemp.id_producto || !ingredienteTemp.cantidad_ingrediente || Number(ingredienteTemp.cantidad_ingrediente) <= 0) {
+      return notificar('Elegí un producto y una cantidad válida para la receta.', 'warn');
+    }
+    const prod = productos.find((p) => p.id_producto === Number(ingredienteTemp.id_producto));
+    if (!prod) return;
+
+    setIngredientesReceta((prev) => [
+      ...prev,
+      {
+        id_producto: prod.id_producto,
+        nombre_producto: prod.nombre_producto,
+        cantidad_ingrediente: Number(ingredienteTemp.cantidad_ingrediente),
+        unidad_medida: ingredienteTemp.unidad_medida,
+        preparacion_nota: ingredienteTemp.preparacion_nota,
+      },
+    ]);
+    setIngredienteTemp({ id_producto: '', cantidad_ingrediente: '', unidad_medida: 'g', preparacion_nota: '' });
+  };
+
+  const handleCrearMenuReceta = async (e) => {
     e.preventDefault();
     try {
-      await axios.post(`${API_URL}/api/usuarios/registro`, formDataUser, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      setMensajeUser('¡Personal registrado con éxito!');
-      setFormDataUser({ name: '', surname: '', dni: '', email: '', password: '', rol: 'cocinero' });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      setMensajeUser(err.response?.data?.mensaje || 'Error al registrar personal');
-    }
-  };
-
-  const handleEliminarUsuario = async (id_usuario) => {
-    if (!window.confirm('¿Estás seguro de eliminar este usuario?')) return;
-    try {
-      await axios.delete(`${API_URL}/api/usuarios/${id_usuario}`, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      alert(err.response?.data?.mensaje || 'Error al eliminar usuario');
-    }
-  };
-
-  const handleResetPassword = async (id_usuario, nombreUsuario) => {
-    const nuevaPassword = prompt(`Ingrese la nueva contraseña temporal para el usuario ${nombreUsuario}:`);
-    if (!nuevaPassword) return;
-    try {
-      const res = await axios.put(
-        `${API_URL}/api/usuarios/${id_usuario}/reset-password`,
-        { nuevaPassword },
-        { headers: { Authorization: `Bearer ${usuario.token}` } }
+      const res = await axios.post(
+        `${API_URL}/menus`,
+        { ...menuForm, ingredientes: ingredientesReceta },
+        authHeaders()
       );
-      alert(res.data.mensaje);
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      alert(err.response?.data?.mensaje || 'Error al restablecer la contraseña');
+      notificar(res.data.mensaje, 'ok');
+      setMenuForm({
+        id_paciente: '',
+        fecha_menu: new Date().toISOString().slice(0, 10),
+        turno_comida: 'ALMUERZO',
+        nombre_menu: '',
+        descripcion_dieta: '',
+      });
+      setIngredientesReceta([]);
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al asignar el menú.', 'error');
     }
   };
 
-  // --- FUNCIONES PACIENTES Y REPORTES (ADMINISTRADOR Y SUPERVISOR) ---
-  const handleCrearPaciente = async (e) => {
+  const handleEliminarMenu = async (id) => {
+    if (!window.confirm('¿Eliminar este menú pendiente?')) return;
+    try {
+      const res = await axios.delete(`${API_URL}/menus/${id}`, authHeaders());
+      notificar(res.data.mensaje, 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al eliminar el menú.', 'error');
+    }
+  };
+
+  // --- ACCIONES COCINA (DESPACHO FIFO + ALERTA + CONSUMO MANUAL) ---
+  const handleDespacharMenu = async (id_menu) => {
+    try {
+      const res = await axios.put(`${API_URL}/menus/${id_menu}/despachar`, {}, authHeaders());
+      notificar(res.data.mensaje, 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'No se pudo despachar el menú.', 'error');
+    }
+  };
+
+  const handleAlertarFaltanteMenu = async (id_menu) => {
+    try {
+      const res = await axios.post(`${API_URL}/menus/${id_menu}/reportar-faltantes`, {}, authHeaders());
+      notificar(res.data.mensaje, 'warn');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al enviar alerta de faltante.', 'error');
+    }
+  };
+
+  const handleRegistrarConsumoManual = async (e) => {
     e.preventDefault();
     try {
-      const res = await axios.post(`${API_URL}/api/pacientes`, formDataPaciente, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      setMensajePaciente(res.data.mensaje);
-      setFormDataPaciente({
+      const res = await axios.post(`${API_URL}/consumos`, consumoForm, authHeaders());
+      notificar(res.data.mensaje, 'ok');
+      setConsumoForm({ id_producto: '', cantidad_consumida: '', unidad_consumo: 'kg', motivo: 'Preparación en cocina' });
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al registrar salida de stock.', 'error');
+    }
+  };
+
+  const handleCrearReporteManual = async (e) => {
+    e.preventDefault();
+    try {
+      await axios.post(`${API_URL}/reportes`, reporteForm, authHeaders());
+      notificar('Alerta de faltante enviada al Supervisor y Administrador.', 'warn');
+      setReporteForm({ producto_solicitado: '', cantidad_necesaria: '', urgencia: 'MEDIA', observacion: '' });
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al crear reporte.', 'error');
+    }
+  };
+
+  const handleResolverReporte = async (id) => {
+    try {
+      await axios.put(`${API_URL}/reportes/${id}/resolver`, {}, authHeaders());
+      notificar('Reporte marcado como resuelto.', 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al resolver reporte.', 'error');
+    }
+  };
+
+  // --- ACCIONES PACIENTES Y HISTORIAL MÉDICO ---
+  const handleGuardarPaciente = async (e) => {
+    e.preventDefault();
+    try {
+      if (pacienteEditandoId) {
+        const res = await axios.put(`${API_URL}/pacientes/${pacienteEditandoId}`, pacienteForm, authHeaders());
+        notificar(res.data.mensaje, 'ok');
+      } else {
+        const res = await axios.post(`${API_URL}/pacientes`, pacienteForm, authHeaders());
+        notificar(res.data.mensaje, 'ok');
+      }
+      setPacienteEditandoId(null);
+      setPacienteForm({
         nombre: '',
         apellido: '',
         dni: '',
-        patologia: 'Ninguna / General',
+        celular: '',
+        patologia: 'General',
         observaciones: '',
         habitacion: '',
         cama: '',
-        acompanante: ''
+        acompanante: '',
+        acompanante_dni: '',
+        acompanante_celular: '',
+        acompanante_parentesco: '',
       });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      setMensajePaciente(err.response?.data?.mensaje || 'Error al registrar paciente');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al guardar ficha del paciente.', 'error');
     }
   };
 
-  const handleEliminarPaciente = async (id_paciente) => {
-    if (!window.confirm('¿Confirmar el alta médica / baja de este paciente del sistema?')) return;
+  const cargarPacienteParaEditar = (p) => {
+    setPacienteEditandoId(p.id_paciente);
+    setPacienteForm({
+      nombre: p.nombre || '',
+      apellido: p.apellido || '',
+      dni: p.dni || '',
+      celular: p.celular || '',
+      patologia: p.patologia || 'General',
+      observaciones: p.observaciones || '',
+      habitacion: p.habitacion || '',
+      cama: p.cama || '',
+      acompanante: p.acompanante || '',
+      acompanante_dni: p.acompanante_dni || '',
+      acompanante_celular: p.acompanante_celular || '',
+      acompanante_parentesco: p.acompanante_parentesco || '',
+    });
+  };
+
+  const handleDarAltaPaciente = async (p) => {
+    if (!window.confirm(`¿Registrar alta médica de ${p.nombre} ${p.apellido}? Su historial médico quedará archivado.`)) return;
     try {
-      await axios.delete(`${API_URL}/api/pacientes/${id_paciente}`, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      alert(err.response?.data?.mensaje || 'Error al dar de alta al paciente');
+      const res = await axios.delete(`${API_URL}/pacientes/${p.id_paciente}`, authHeaders());
+      notificar(res.data.mensaje, 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al registrar alta médica.', 'error');
     }
   };
 
-  const handleResolverReporte = async (id_reporte) => {
+  const verHistorialMedico = async (id_paciente) => {
     try {
-      await axios.put(
-        `${API_URL}/api/reportes/${id_reporte}/resolver`,
-        {},
-        { headers: { Authorization: `Bearer ${usuario.token}` } }
+      const res = await axios.get(`${API_URL}/pacientes/${id_paciente}/historial`, authHeaders());
+      setHistorialPacienteModal(res.data);
+    } catch (error) {
+      notificar('No se pudo cargar el historial médico.', 'error');
+    }
+  };
+
+  // --- ACCIONES MI CUENTA (ESTILO RED SOCIAL) Y ADMIN USUARIOS ---
+  const handleActualizarMiPerfil = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await axios.put(`${API_URL}/usuarios/mi-perfil`, perfilForm, authHeaders());
+      const actualizado = { ...usuarioActual, ...res.data.usuario };
+      setUsuarioActual(actualizado);
+      localStorage.setItem('usuario', JSON.stringify(actualizado));
+      notificar(res.data.mensaje, 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al actualizar tu perfil.', 'error');
+    }
+  };
+
+  const handleCambiarMiPassword = async (e) => {
+    e.preventDefault();
+    if (passForm.password_nueva !== passForm.password_confirmar) {
+      return notificar('La nueva contraseña y su confirmación no coinciden.', 'error');
+    }
+    try {
+      const res = await axios.put(
+        `${API_URL}/usuarios/mi-password`,
+        { password_actual: passForm.password_actual, password_nueva: passForm.password_nueva },
+        authHeaders()
       );
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      alert('Error al marcar el reporte como resuelto');
+      const actualizado = { ...usuarioActual, debe_cambiar_password: false };
+      setUsuarioActual(actualizado);
+      localStorage.setItem('usuario', JSON.stringify(actualizado));
+      setPassForm({ password_actual: '', password_nueva: '', password_confirmar: '' });
+      notificar(res.data.mensaje, 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al cambiar la contraseña.', 'error');
     }
   };
 
-  // --- FUNCIONES NUTRICIONISTA ---
-  const handleCrearMenu = async (e) => {
+  const handleGuardarUsuarioAdmin = async (e) => {
     e.preventDefault();
     try {
-      const res = await axios.post(`${API_URL}/api/menus`, formDataMenu, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      setMensajeMenu(res.data.mensaje || '¡Menú clínico registrado con éxito!');
-      setFormDataMenu({ id_paciente: '', nombre_menu: '', descripcion_dieta: '' });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      setMensajeMenu(err.response?.data?.mensaje || 'Error al crear menú');
+      if (usuarioEditandoId) {
+        const res = await axios.put(`${API_URL}/usuarios/${usuarioEditandoId}`, nuevoUsuarioForm, authHeaders());
+        notificar(res.data.mensaje, 'ok');
+      } else {
+        const res = await axios.post(`${API_URL}/usuarios/registro`, nuevoUsuarioForm, authHeaders());
+        notificar(res.data.mensaje, 'ok');
+      }
+      setUsuarioEditandoId(null);
+      setNuevoUsuarioForm({ name: '', surname: '', dni: '', celular: '', matricula: '', email: '', password: '', rol: 'cocinero' });
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al guardar usuario.', 'error');
     }
   };
 
-  const handleEliminarMenu = async (id_menu) => {
-    if (!window.confirm('¿Estás seguro de eliminar este menú clínico?')) return;
-    try {
-      await axios.delete(`${API_URL}/api/menus/${id_menu}`, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      alert('Error al eliminar el menú');
-    }
-  };
-
-  // --- FUNCIONES COCINERO ---
-  const handleRegistrarConsumo = async (e) => {
+  const handleResetearPasswordAdmin = async (e) => {
     e.preventDefault();
-    setMensajeConsumo('');
     try {
-      const res = await axios.post(`${API_URL}/api/consumos`, formDataConsumo, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      setMensajeConsumo(res.data.mensaje);
-      setFormDataConsumo({
-        id_producto: '',
-        cantidad_consumida: '',
-        unidad_consumo: '',
-        motivo: 'Preparación en cocina'
-      });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      setMensajeConsumo(err.response?.data?.mensaje || 'Error al registrar operación');
+      const res = await axios.put(
+        `${API_URL}/usuarios/${resetPassModal.user.id_usuario}/reset-password`,
+        { password_temporal: resetPassModal.password_temporal },
+        authHeaders()
+      );
+      notificar(res.data.mensaje, 'ok');
+      setResetPassModal({ abierto: false, user: null, password_temporal: '' });
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'Error al resetear contraseña.', 'error');
     }
   };
 
-  const handleEnviarReporte = async (e) => {
-    e.preventDefault();
-    setMensajeReporte('');
+  const handleEliminarUsuarioAdmin = async (u) => {
+    if (!window.confirm(`¿Eliminar definitivamente la cuenta de ${u.name} ${u.surname}?`)) return;
     try {
-      const res = await axios.post(`${API_URL}/api/reportes`, formDataReporte, {
-        headers: { Authorization: `Bearer ${usuario.token}` }
-      });
-      setMensajeReporte(res.data.mensaje);
-      setFormDataReporte({
-        producto_solicitado: '',
-        cantidad_necesaria: '',
-        urgencia: 'Normal',
-        observacion: ''
-      });
-      cargarDatos(usuario.token, usuario.rol);
-    } catch (err) {
-      setMensajeReporte(err.response?.data?.mensaje || 'Error al enviar reporte');
+      const res = await axios.delete(`${API_URL}/usuarios/${u.id_usuario}`, authHeaders());
+      notificar(res.data.mensaje, 'ok');
+      cargarDatosGenerales();
+    } catch (error) {
+      notificar(error.response?.data?.mensaje || 'No se pudo eliminar el usuario.', 'error');
     }
   };
 
-  // --- AGRUPACIÓN CATEGÓRICA DE PACIENTES POR PATOLOGÍA ---
-  const conteoPorPatologia = pacientes.reduce((acc, pac) => {
-    const cat = pac.patologia || 'Ninguna / General';
-    acc[cat] = (acc[cat] || 0) + 1;
-    return acc;
-  }, {});
+  // --- FILTROS EN MEMORIA PARA BÚSQUEDAS INSTANTÁNEAS ---
+  const productosFiltrados = productos.filter((p) => {
+    const matchTexto =
+      p.nombre_producto.toLowerCase().includes(buscarProducto.toLowerCase()) ||
+      (p.descripcion || '').toLowerCase().includes(buscarProducto.toLowerCase()) ||
+      (p.lotes || []).some((l) => l.numero_lote.toLowerCase().includes(buscarProducto.toLowerCase()));
+    const matchCat = filtroCatProducto === 'TODAS' || p.categoria === filtroCatProducto;
+    return matchTexto && matchCat;
+  });
 
-  const pacientesFiltrados =
-    filtroPatologia === 'TODAS'
-      ? pacientes
-      : pacientes.filter((p) => (p.patologia || 'Ninguna / General') === filtroPatologia);
-
-  // --- MODAL / CENTRO DE AYUDA (F1) FILTRADO POR ROL Y BÚSQUEDA ---
-  const renderCentroAyuda = () => {
-    if (!ayudaAbierta) return null;
-    const rolClave = usuario?.rol && AYUDA_POR_ROL[usuario.rol] ? usuario.rol : 'cocinero';
-    const guia = AYUDA_POR_ROL[rolClave];
-    const term = busquedaAyuda.trim().toLowerCase();
-
-    const botonesFiltrados = guia.botones.filter(
-      (b) => !term || b.boton.toLowerCase().includes(term) || b.uso.toLowerCase().includes(term)
-    );
-    const faqFiltrado = guia.faq.filter(
-      (f) => !term || f.q.toLowerCase().includes(term) || f.a.toLowerCase().includes(term)
-    );
-
+  const pacientesFiltrados = pacientes.filter((p) => {
+    const q = buscarPaciente.toLowerCase();
     return (
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(0,0,0,0.75)',
-          zIndex: 9999,
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          padding: '20px'
-        }}
-      >
-        <div
-          style={{
-            background: '#1b1f2a',
-            color: '#fff',
-            border: '1px solid #60a5fa',
-            borderRadius: '10px',
-            maxWidth: '720px',
-            width: '100%',
-            maxHeight: '85vh',
-            overflowY: 'auto',
-            padding: '24px'
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-            <h2 style={{ margin: 0, color: '#93c5fd' }}>{guia.titulo}</h2>
-            <button
-              onClick={() => setAyudaAbierta(false)}
-              style={{
-                background: '#dc2626',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '5px',
-                padding: '6px 12px',
-                cursor: 'pointer',
-                fontWeight: 'bold'
-              }}
-            >
-              Cerrar (Esc)
-            </button>
-          </div>
-
-          <p style={{ color: '#cbd5e1', marginTop: '8px', fontSize: '0.92em' }}>{guia.intro}</p>
-
-          <input
-            type="text"
-            placeholder="Describe el problema o busca un botón / pregunta (ej. stock, dieta, merma, admin)..."
-            value={busquedaAyuda}
-            onChange={(e) => setBusquedaAyuda(e.target.value)}
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              padding: '11px 14px',
-              background: '#0f172a',
-              color: '#fff',
-              border: '1px solid #475569',
-              borderRadius: '6px',
-              marginBottom: '18px',
-              fontSize: '0.95em'
-            }}
-          />
-
-          <h3 style={{ margin: '0 0 10px', color: '#60a5fa', fontSize: '1.05em' }}>
-            Guía de Botones y Acciones de tu Rol
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
-            {botonesFiltrados.length === 0 ? (
-              <p style={{ color: '#94a3b8', fontSize: '0.9em' }}>No hay guías que coincidan con tu búsqueda.</p>
-            ) : (
-              botonesFiltrados.map((item, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    background: '#262d3d',
-                    padding: '10px 14px',
-                    borderRadius: '6px',
-                    borderLeft: '3px solid #60a5fa'
-                  }}
-                >
-                  <strong style={{ color: '#fde68a' }}>{item.boton}:</strong>{' '}
-                  <span style={{ color: '#e2e8f0', fontSize: '0.9em' }}>{item.uso}</span>
-                </div>
-              ))
-            )}
-          </div>
-
-          <h3 style={{ margin: '0 0 10px', color: '#34d399', fontSize: '1.05em' }}>
-            Preguntas Frecuentes (FAQ)
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {faqFiltrado.length === 0 ? (
-              <p style={{ color: '#94a3b8', fontSize: '0.9em' }}>No hay preguntas frecuentes que coincidan.</p>
-            ) : (
-              faqFiltrado.map((f, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    background: '#262d3d',
-                    padding: '10px 14px',
-                    borderRadius: '6px',
-                    borderLeft: '3px solid #34d399'
-                  }}
-                >
-                  <div style={{ fontWeight: 'bold', color: '#a7f3d0', marginBottom: '4px' }}>¿{f.q.replace(/^¿/, '')}</div>
-                  <div style={{ color: '#e2e8f0', fontSize: '0.9em' }}>{f.a}</div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
+      `${p.nombre} ${p.apellido}`.toLowerCase().includes(q) ||
+      (p.dni || '').toLowerCase().includes(q) ||
+      (p.patologia || '').toLowerCase().includes(q) ||
+      (p.habitacion || '').toLowerCase().includes(q) ||
+      (p.acompanante || '').toLowerCase().includes(q)
     );
-  };
+  });
+
+  const menusFiltrados = menus.filter((m) =>
+    filtroEstadoMenu === 'TODOS' ? true : m.estado === filtroEstadoMenu
+  );
+
+  const usuariosFiltrados = usuariosLista.filter((u) => {
+    const q = buscarUsuario.toLowerCase();
+    return (
+      `${u.name} ${u.surname}`.toLowerCase().includes(q) ||
+      (u.dni || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.rol || '').toLowerCase().includes(q)
+    );
+  });
 
   // --- PANTALLA DE LOGIN ---
-  if (!usuario) {
+  if (!token || !usuarioActual) {
     return (
-      <div
-        style={{
-          maxWidth: '400px',
-          margin: '80px auto',
-          padding: '30px',
-          background: '#1e1e1e',
-          color: '#fff',
-          borderRadius: '8px',
-          border: '1px solid #333'
-        }}
-      >
-        {renderCentroAyuda()}
-        <h2 style={{ textAlign: 'center', marginBottom: '20px' }}>Sistema Hospital Login</h2>
-        {errorLogin && <p style={{ color: '#ef4444', textAlign: 'center' }}>{errorLogin}</p>}
-        <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-          <input
-            type="email"
-            placeholder="Correo electrónico"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            style={{
-              padding: '12px',
-              background: '#2a2a2a',
-              color: '#fff',
-              border: '1px solid #444',
-              borderRadius: '4px'
-            }}
-          />
-          <input
-            type="password"
-            placeholder="Contraseña"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            style={{
-              padding: '12px',
-              background: '#2a2a2a',
-              color: '#fff',
-              border: '1px solid #444',
-              borderRadius: '4px'
-            }}
-          />
-          <button
-            type="submit"
-            style={{
-              padding: '12px',
-              background: '#2563eb',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '4px',
-              fontWeight: 'bold',
-              cursor: 'pointer'
-            }}
-          >
-            Ingresar
-          </button>
-        </form>
-        <p style={{ textAlign: 'center', color: '#9ca3af', fontSize: '0.8em', marginTop: '14px' }}>
-          Presioná <strong>F1</strong> en cualquier momento para ver la ayuda.
-        </p>
+      <div className="login-wrapper">
+        <div className="login-card">
+          <div className="login-brand">
+            <div className="login-logo">H+</div>
+            <h1 style={{ fontSize: '1.45rem', fontWeight: 800 }}>Stock Hospitalario & Nutrición</h1>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '0.3rem' }}>
+              Gestión FIFO, Dietética Clínica y Control de Cocina
+            </p>
+            <div style={{ marginTop: '0.75rem' }}>
+              <span className={`db-badge ${modoBD === 'NUBE' ? 'nube' : 'local'}`}>
+                ● Base de Datos: {modoBD === 'NUBE' ? 'Supabase (Nube)' : 'PostgreSQL (Local)'}
+              </span>
+            </div>
+          </div>
+
+          {mensaje.texto && <div className={`toast-banner ${mensaje.tipo}`}>{mensaje.texto}</div>}
+
+          <form onSubmit={handleLogin}>
+            <div className="form-group">
+              <label>Correo electrónico institucional</label>
+              <input
+                type="email"
+                required
+                placeholder="ej. admin@hospital.com"
+                value={loginForm.email}
+                onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
+              />
+            </div>
+            <div className="form-group">
+              <label>Contraseña</label>
+              <input
+                type="password"
+                required
+                placeholder="••••••••"
+                value={loginForm.password}
+                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.5rem' }} disabled={cargando}>
+              {cargando ? 'Ingresando...' : 'Iniciar Sesión'}
+            </button>
+          </form>
+
+          <div style={{ marginTop: '1.25rem', padding: '0.85rem', background: 'var(--bg-soft)', borderRadius: '12px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            <strong>Cuentas rápidas de prueba (clave: 123):</strong>
+            <div>• Admin: admin@hospital.com</div>
+            <div>• Supervisor: supervisor@hospital.com</div>
+            <div>• Nutricionista: nutricionista@hospital.com</div>
+            <div>• Cocinero: cocinero@hospital.com</div>
+          </div>
+        </div>
       </div>
     );
   }
 
-  const esGestorOperativo = ['administrador', 'supervisor'].includes(usuario.rol);
+  const esAdmin = usuarioActual.rol === 'administrador';
+  const esSupervisor = usuarioActual.rol === 'supervisor';
+  const esAdminOSup = esAdmin || esSupervisor;
+  const esNutricionista = usuarioActual.rol === 'nutricionista';
+  const esCocinero = usuarioActual.rol === 'cocinero';
+
+  const stockBajoCount = productos.filter((p) => Number(p.stock_actual) <= Number(p.stock_minimo)).length;
+  const menusPendientesCount = menus.filter((m) => m.estado === 'PENDIENTE').length;
 
   return (
-    <div
-      style={{
-        padding: '30px',
-        fontFamily: 'Arial',
-        maxWidth: '1080px',
-        margin: '0 auto',
-        color: '#fff',
-        background: '#121212',
-        minHeight: '100vh'
-      }}
-    >
-      {renderCentroAyuda()}
-
-      {/* ENCABEZADO */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          borderBottom: '1px solid #333',
-          paddingBottom: '15px',
-          marginBottom: '25px',
-          flexWrap: 'wrap',
-          gap: '10px'
-        }}
-      >
-        <div>
-          <h2 style={{ margin: 0 }}>Panel de {usuario.rol.toUpperCase()}</h2>
-          <p style={{ color: '#aaa', margin: '5px 0 0', fontSize: '0.9em' }}>
-            Sesión activa: <strong style={{ color: '#fff' }}>{usuario.nombre}</strong> ({usuario.email})
-          </p>
+    <div className="app-shell">
+      {/* BARRA SUPERIOR */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand-pill">
+            <div className="brand-dot">H+</div>
+            <span>Stock Hospital</span>
+          </div>
+          <span className={`db-badge ${modoBD === 'NUBE' ? 'nube' : 'local'}`}>
+            ● {modoBD === 'NUBE' ? 'NUBE (Supabase)' : 'LOCAL (Offline)'}
+          </span>
         </div>
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setAyudaAbierta(true)}
-            style={{
-              padding: '8px 12px',
-              background: '#1d4ed8',
-              color: '#fff',
-              border: '1px solid #60a5fa',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontWeight: 'bold',
-              fontSize: '0.85em'
-            }}
-          >
-            Ayuda y FAQ (F1)
+
+        <div className="topbar-right">
+          <button className="btn btn-ghost btn-sm" onClick={() => setMostrarAyudaF1(true)} title="Presioná F1 en cualquier momento">
+            ❓ Ayuda (F1)
           </button>
-          <button
-            onClick={() => cargarDatos(usuario.token, usuario.rol)}
-            style={{
-              padding: '8px 12px',
-              background: '#374151',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontWeight: 'bold',
-              fontSize: '0.85em'
-            }}
-          >
-            Actualizar Datos
-          </button>
-          <button
-            onClick={handleLogout}
-            style={{
-              padding: '8px 16px',
-              background: '#dc2626',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontWeight: 'bold'
-            }}
-          >
-            Cerrar Sesión
+
+          <div className="profile-chip" onClick={() => setTabActiva('mi-cuenta')} title="Editar mi cuenta y contraseña">
+            <div className="avatar-circle" style={{ background: usuarioActual.avatar_color || '#2563eb' }}>
+              {(usuarioActual.name?.[0] || 'U') + (usuarioActual.surname?.[0] || '')}
+            </div>
+            <div style={{ textAlign: 'left', lineHeight: 1.2 }}>
+              <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+                {usuarioActual.name} {usuarioActual.surname}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                {usuarioActual.rol}
+              </div>
+            </div>
+          </div>
+
+          <button className="btn btn-danger btn-sm" onClick={cerrarSesion}>
+            Salir
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* ===================================================================== */}
-      {/* CENSO DE PACIENTES INTERNADOS (TODOS LOS ROLES)                       */}
-      {/* ===================================================================== */}
-      <div
-        style={{
-          background: '#1e1e1e',
-          padding: '20px',
-          borderRadius: '8px',
-          marginBottom: '25px',
-          border: '1px solid #8b5cf6'
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '10px',
-            marginBottom: '15px'
-          }}
-        >
-          <h3 style={{ margin: 0, color: '#a78bfa' }}>
-            Censo de Pacientes Internados - Vista Categórica e Individual ({pacientes.length} Total)
-          </h3>
-          {filtroPatologia !== 'TODAS' && (
-            <button
-              onClick={() => setFiltroPatologia('TODAS')}
-              style={{
-                background: '#4b5563',
-                color: '#fff',
-                border: 'none',
-                padding: '5px 10px',
-                borderRadius: '4px',
-                cursor: 'pointer',
-                fontSize: '0.8em'
-              }}
-            >
-              Mostrar Todos ({pacientes.length})
+      {/* PESTAÑAS DINÁMICAS POR ROL */}
+      <nav className="nav-tabs">
+        <button className={`nav-tab ${tabActiva === 'inventario' ? 'active' : ''}`} onClick={() => setTabActiva('inventario')}>
+          📦 Inventario FIFO ({productos.length})
+        </button>
+
+        {(esNutricionista || esAdminOSup) && (
+          <button className={`nav-tab ${tabActiva === 'nutricion' ? 'active' : ''}`} onClick={() => setTabActiva('nutricion')}>
+            🥗 Menús & Recetas Clínicas
+          </button>
+        )}
+
+        {(esCocinero || esAdminOSup) && (
+          <button className={`nav-tab ${tabActiva === 'cocina' ? 'active' : ''}`} onClick={() => setTabActiva('cocina')}>
+            🍳 Cocina & Despacho ({menusPendientesCount})
+          </button>
+        )}
+
+        <button className={`nav-tab ${tabActiva === 'pacientes' ? 'active' : ''}`} onClick={() => setTabActiva('pacientes')}>
+          🏥 Pacientes & Historial ({pacientes.length})
+        </button>
+
+        {esAdminOSup && (
+          <button className={`nav-tab ${tabActiva === 'reportes-auditoria' ? 'active' : ''}`} onClick={() => setTabActiva('reportes-auditoria')}>
+            📊 Compras, Alertas ({reportes.length}) & Auditoría
+          </button>
+        )}
+
+        {esAdmin && (
+          <button className={`nav-tab ${tabActiva === 'usuarios' ? 'active' : ''}`} onClick={() => setTabActiva('usuarios')}>
+            👥 Personal & Roles ({usuariosLista.length})
+          </button>
+        )}
+
+        <button className={`nav-tab ${tabActiva === 'mi-cuenta' ? 'active' : ''}`} onClick={() => setTabActiva('mi-cuenta')}>
+          👤 Mi Cuenta
+        </button>
+      </nav>
+
+      {/* CONTENIDO PRINCIPAL */}
+      <main className="main-container">
+        {usuarioActual.debe_cambiar_password && (
+          <div className="toast-banner warn">
+            <span>
+              ⚠️ Estás usando una contraseña temporal asignada por el Administrador. Por seguridad, cambiala ahora desde la sección <strong>Mi Cuenta</strong>.
+            </span>
+            <button className="btn btn-primary btn-sm" onClick={() => setTabActiva('mi-cuenta')}>
+              Cambiar clave ahora
             </button>
-          )}
+          </div>
+        )}
+
+        {mensaje.texto && (
+          <div className={`toast-banner ${mensaje.tipo}`}>
+            <span>{mensaje.texto}</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => setMensaje({ texto: '', tipo: '' })}>✕</button>
+          </div>
+        )}
+
+        {/* RESUMEN SUPERIOR KPI */}
+        <div className="kpi-grid">
+          <div className="kpi-card">
+            <div className="kpi-label">Insumos en Catálogo</div>
+            <div className="kpi-value">{productos.length}</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">Stock Crítico / Mínimo</div>
+            <div className="kpi-value" style={{ color: stockBajoCount > 0 ? 'var(--danger)' : 'var(--success)' }}>
+              {stockBajoCount}
+            </div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">Menús Pendientes Hoy</div>
+            <div className="kpi-value" style={{ color: 'var(--primary)' }}>{menusPendientesCount}</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">Alertas de Faltantes</div>
+            <div className="kpi-value" style={{ color: reportes.length > 0 ? 'var(--warning)' : 'var(--success)' }}>
+              {reportes.length}
+            </div>
+          </div>
         </div>
 
-        {pacientes.length === 0 ? (
-          <p style={{ color: '#888', margin: 0 }}>No hay pacientes internados actualmente.</p>
-        ) : (
-          <>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '18px' }}>
-              <div
-                onClick={() => setFiltroPatologia('TODAS')}
-                style={{
-                  background: filtroPatologia === 'TODAS' ? '#6d28d9' : '#2a2a2a',
-                  border: filtroPatologia === 'TODAS' ? '1px solid #c4b5fd' : '1px solid #444',
-                  padding: '10px 15px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  minWidth: '130px'
-                }}
-              >
-                <div style={{ fontSize: '0.8em', color: '#ddd' }}>TOTAL INTERNADOS</div>
-                <div style={{ fontSize: '1.4em', fontWeight: 'bold', color: '#fff' }}>{pacientes.length}</div>
+        {/* =========================================================
+            PESTAÑA 1: INVENTARIO FIFO (INDUSTRIALES Y NATURALES)
+        ========================================================= */}
+        {tabActiva === 'inventario' && (
+          <div className={esAdminOSup ? 'grid-2' : ''}>
+            {esAdminOSup && (
+              <div className="card">
+                <div className="card-header">
+                  <h2 className="card-title">➕ Ingreso de Mercadería y Lote FIFO</h2>
+                </div>
+                <form onSubmit={handleGuardarProductoFIFO}>
+                  <div className="form-group">
+                    <label>Tipo de Insumo</label>
+                    <select
+                      value={prodForm.categoria}
+                      onChange={(e) =>
+                        setProdForm({
+                          ...prodForm,
+                          categoria: e.target.value,
+                          es_natural_sin_vencimiento: e.target.value === 'NATURAL',
+                        })
+                      }
+                    >
+                      <option value="INDUSTRIAL">🏭 Industrial / Envasado (con lote y vencimiento)</option>
+                      <option value="NATURAL">🥬 Natural / Fresco (frutas, verduras, carnes frescas)</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Nombre del Producto</label>
+                    <input
+                      required
+                      placeholder="Ej. Pechuga de pollo, Arroz blanco, Zanahoria..."
+                      value={prodForm.nombre_producto}
+                      onChange={(e) => setProdForm({ ...prodForm, nombre_producto: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>Cantidad Ingresada</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        required
+                        placeholder="Ej. 10"
+                        value={prodForm.cantidad_ingresada}
+                        onChange={(e) => setProdForm({ ...prodForm, cantidad_ingresada: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Unidad Base</label>
+                      <select
+                        value={prodForm.unidad_base}
+                        onChange={(e) => setProdForm({ ...prodForm, unidad_base: e.target.value })}
+                      >
+                        <option value="kg">Kilogramos (kg)</option>
+                        <option value="g">Gramos (g)</option>
+                        <option value="L">Litros (L)</option>
+                        <option value="ml">Mililitros (ml)</option>
+                        <option value="unidad">Unidades</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>
+                        N° de Lote {prodForm.categoria === 'NATURAL' ? '(Opcional: autogenera)' : '(Obligatorio)'}
+                      </label>
+                      <input
+                        required={prodForm.categoria === 'INDUSTRIAL'}
+                        placeholder={prodForm.categoria === 'NATURAL' ? 'Auto: NAT-FECHA' : 'Ej. LOTE-A402'}
+                        value={prodForm.numero_lote}
+                        onChange={(e) => setProdForm({ ...prodForm, numero_lote: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label>
+                        Fecha Vencimiento {prodForm.categoria === 'NATURAL' ? '(Opcional si es fresco)' : '(Obligatorio)'}
+                      </label>
+                      <input
+                        type="date"
+                        required={prodForm.categoria === 'INDUSTRIAL'}
+                        value={prodForm.fecha_vencimiento}
+                        onChange={(e) => setProdForm({ ...prodForm, fecha_vencimiento: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>Stock Mínimo Alerta</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={prodForm.stock_minimo}
+                        onChange={(e) => setProdForm({ ...prodForm, stock_minimo: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Proveedor / Origen</label>
+                      <input
+                        placeholder="Ej. Distribuidora Norte / Verdulería"
+                        value={prodForm.proveedor_origen}
+                        onChange={(e) => setProdForm({ ...prodForm, proveedor_origen: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Observación</label>
+                    <input
+                      placeholder="Remito, factura o estado de recepción"
+                      value={prodForm.observacion}
+                      onChange={(e) => setProdForm({ ...prodForm, observacion: e.target.value })}
+                    />
+                  </div>
+
+                  <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                    Registrar Ingreso y Lote FIFO
+                  </button>
+                </form>
+              </div>
+            )}
+
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">📋 Stock Actual y Cola FIFO de Lotes</h2>
               </div>
 
-              {Object.entries(conteoPorPatologia).map(([categoria, cantidad]) => (
-                <div
-                  key={categoria}
-                  onClick={() => setFiltroPatologia(categoria)}
-                  style={{
-                    background: filtroPatologia === categoria ? '#6d28d9' : '#2a2a2a',
-                    border: filtroPatologia === categoria ? '1px solid #c4b5fd' : '1px solid #444',
-                    padding: '10px 15px',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    minWidth: '150px'
-                  }}
+              <div className="search-bar">
+                <input
+                  className="search-input"
+                  placeholder="🔍 Buscar producto, descripción o número de lote..."
+                  value={buscarProducto}
+                  onChange={(e) => setBuscarProducto(e.target.value)}
+                />
+                <select
+                  style={{ width: 'auto' }}
+                  value={filtroCatProducto}
+                  onChange={(e) => setFiltroCatProducto(e.target.value)}
                 >
-                  <div style={{ fontSize: '0.8em', color: '#c4b5fd', fontWeight: 'bold' }}>{categoria}</div>
-                  <div style={{ fontSize: '1.3em', fontWeight: 'bold', color: '#fff' }}>
-                    {cantidad} {cantidad === 1 ? 'paciente' : 'pacientes'}
+                  <option value="TODAS">Todos los tipos</option>
+                  <option value="INDUSTRIAL">🏭 Industriales</option>
+                  <option value="NATURAL">🥬 Naturales / Frescos</option>
+                </select>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Producto</th>
+                      <th>Tipo</th>
+                      <th>Stock Total</th>
+                      <th>Orden de Salida FIFO (Lotes activos)</th>
+                      {esAdminOSup && <th>Acción</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {productosFiltrados.map((p) => {
+                      const bajo = Number(p.stock_actual) <= Number(p.stock_minimo);
+                      return (
+                        <tr key={p.id_producto}>
+                          <td>
+                            <strong>{p.nombre_producto}</strong>
+                            {p.descripcion && (
+                              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{p.descripcion}</div>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`badge ${p.categoria === 'NATURAL' ? 'badge-green' : 'badge-blue'}`}>
+                              {p.categoria === 'NATURAL' ? '🥬 Natural' : '🏭 Industrial'}
+                            </span>
+                          </td>
+                          <td>
+                            <strong style={{ color: bajo ? 'var(--danger)' : 'var(--text-main)' }}>
+                              {p.stock_actual} {p.unidad_base}
+                            </strong>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                              Mín: {p.stock_minimo} {p.unidad_base}
+                            </div>
+                          </td>
+                          <td>
+                            {p.lotes && p.lotes.length > 0 ? (
+                              p.lotes.map((l, idx) => (
+                                <div key={l.id_lote} className="lote-pill">
+                                  {idx === 0 && <strong>1° Sale → </strong>}
+                                  <strong>{l.numero_lote}</strong>: {l.cantidad_actual} {p.unidad_base}{' '}
+                                  {l.fecha_vencimiento ? `(Vto: ${l.fecha_vencimiento})` : '(Fresco s/vto)'}
+                                </div>
+                              ))
+                            ) : (
+                              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Sin lotes activos</span>
+                            )}
+                          </td>
+                          {esAdminOSup && (
+                            <td>
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={() => handleEliminarProducto(p.id_producto, p.nombre_producto)}
+                              >
+                                Eliminar
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                    {productosFiltrados.length === 0 && (
+                      <tr>
+                        <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                          No se encontraron productos con ese criterio.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================
+            PESTAÑA 2: NUTRICIÓN — ARMADO DE MENÚS Y RECETAS CLÍNICAS
+        ========================================================= */}
+        {tabActiva === 'nutricion' && (
+          <div className="grid-2">
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">🥗 Prescribir Menú y Receta al Paciente</h2>
+              </div>
+              <form onSubmit={handleCrearMenuReceta}>
+                <div className="form-group">
+                  <label>Paciente Internado</label>
+                  <select
+                    required
+                    value={menuForm.id_paciente}
+                    onChange={(e) => setMenuForm({ ...menuForm, id_paciente: e.target.value })}
+                  >
+                    <option value="">-- Seleccionar paciente --</option>
+                    {pacientes
+                      .filter((p) => p.activo)
+                      .map((p) => (
+                        <option key={p.id_paciente} value={p.id_paciente}>
+                          Hab. {p.habitacion} Cama {p.cama} — {p.nombre} {p.apellido} ({p.patologia})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Fecha</label>
+                    <input
+                      type="date"
+                      required
+                      value={menuForm.fecha_menu}
+                      onChange={(e) => setMenuForm({ ...menuForm, fecha_menu: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Turno de Comida</label>
+                    <select
+                      value={menuForm.turno_comida}
+                      onChange={(e) => setMenuForm({ ...menuForm, turno_comida: e.target.value })}
+                    >
+                      <option value="DESAYUNO">Desayuno</option>
+                      <option value="ALMUERZO">Almuerzo</option>
+                      <option value="MERIENDA">Merienda</option>
+                      <option value="CENA">Cena</option>
+                      <option value="COLACION">Colación</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label>Nombre del Menú Clínico</label>
+                  <input
+                    required
+                    placeholder="Ej. Pollo hervido con arroz, verduras y sopa liviana"
+                    value={menuForm.nombre_menu}
+                    onChange={(e) => setMenuForm({ ...menuForm, nombre_menu: e.target.value })}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Indicaciones Dietéticas (sin sal, procesado, etc.)</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Detalles clínicos para cocina..."
+                    value={menuForm.descripcion_dieta}
+                    onChange={(e) => setMenuForm({ ...menuForm, descripcion_dieta: e.target.value })}
+                  />
+                </div>
+
+                {/* CONSTRUCTOR DE INGREDIENTES CON CONVERSIÓN AUTOMÁTICA */}
+                <div style={{ background: 'var(--bg-soft)', padding: '0.9rem', borderRadius: '12px', marginBottom: '1rem', border: '1px solid var(--border)' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.6rem' }}>
+                    🧾 Ingredientes de la Receta (conversión automática g/kg y ml/L)
+                  </div>
+
+                  <div className="form-group">
+                    <select
+                      value={ingredienteTemp.id_producto}
+                      onChange={(e) => setIngredienteTemp({ ...ingredienteTemp, id_producto: e.target.value })}
+                    >
+                      <option value="">-- Elegir ingrediente del stock --</option>
+                      {productos.map((p) => (
+                        <option key={p.id_producto} value={p.id_producto}>
+                          {p.nombre_producto} (Disp: {p.stock_actual} {p.unidad_base})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-grid">
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="Cant. (ej. 200)"
+                      value={ingredienteTemp.cantidad_ingrediente}
+                      onChange={(e) => setIngredienteTemp({ ...ingredienteTemp, cantidad_ingrediente: e.target.value })}
+                    />
+                    <select
+                      value={ingredienteTemp.unidad_medida}
+                      onChange={(e) => setIngredienteTemp({ ...ingredienteTemp, unidad_medida: e.target.value })}
+                    >
+                      <option value="g">Gramos (g)</option>
+                      <option value="kg">Kilogramos (kg)</option>
+                      <option value="ml">Mililitros (ml)</option>
+                      <option value="L">Litros (L)</option>
+                      <option value="unidad">Unidades</option>
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem' }}>
+                    <input
+                      placeholder="Nota cocción (ej. hervido, en sopa)"
+                      value={ingredienteTemp.preparacion_nota}
+                      onChange={(e) => setIngredienteTemp({ ...ingredienteTemp, preparacion_nota: e.target.value })}
+                    />
+                    <button type="button" className="btn btn-ghost" onClick={agregarIngredienteAReceta}>
+                      + Agregar
+                    </button>
+                  </div>
+
+                  {ingredientesReceta.length > 0 && (
+                    <div style={{ marginTop: '0.8rem' }}>
+                      {ingredientesReceta.map((ing, i) => (
+                        <div key={i} className="ingrediente-chip">
+                          <span>
+                            <strong>{ing.nombre_producto}</strong>: {ing.cantidad_ingrediente} {ing.unidad_medida}
+                            {ing.preparacion_nota ? ` (${ing.preparacion_nota})` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => setIngredientesReceta((prev) => prev.filter((_, idx) => idx !== i))}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                  Enviar Receta a Cocina
+                </button>
+              </form>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">📑 Menús Prescriptos y Estado de Despacho</h2>
+              </div>
+
+              {menus.map((m) => (
+                <div key={m.id_menu} className="menu-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: '0.5rem' }}>
+                    <div>
+                      <span className="badge badge-blue">{m.turno_comida}</span>{' '}
+                      <span className={`badge ${m.estado === 'DESPACHADO' ? 'badge-green' : 'badge-amber'}`}>
+                        {m.estado === 'DESPACHADO'
+                          ? `✓ Despachado ${m.hora_despacho ? new Date(m.hora_despacho).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) + ' hs' : ''}`
+                          : '⏳ Pendiente en Cocina'}
+                      </span>
+                      <h3 style={{ fontSize: '1rem', marginTop: '0.4rem' }}>{m.nombre_menu}</h3>
+                      <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                        Paciente: <strong>{m.paciente ? `${m.paciente.nombre} ${m.paciente.apellido} (Hab. ${m.paciente.habitacion} Cama ${m.paciente.cama})` : 'General'}</strong> — Fecha: {m.fecha_menu}
+                      </div>
+                    </div>
+
+                    {m.estado === 'PENDIENTE' && (
+                      <button className="btn btn-danger btn-sm" onClick={() => handleEliminarMenu(m.id_menu)}>
+                        Cancelar
+                      </button>
+                    )}
+                  </div>
+
+                  {m.descripcion_dieta && (
+                    <p style={{ fontSize: '0.84rem', marginTop: '0.4rem', color: '#334155' }}>
+                      Indicaciones: {m.descripcion_dieta}
+                    </p>
+                  )}
+
+                  <div style={{ marginTop: '0.65rem' }}>
+                    {(m.ingredientes || []).map((ing) => (
+                      <div key={ing.id_menu_ingrediente} className="ingrediente-chip">
+                        <span>
+                          • {ing.producto?.nombre_producto}: <strong>{ing.cantidad_ingrediente} {ing.unidad_medida}</strong>
+                          {ing.preparacion_nota ? ` — ${ing.preparacion_nota}` : ''}
+                        </span>
+                        <span className={`badge ${ing.alcanza ? 'badge-green' : 'badge-red'}`}>
+                          {ing.alcanza ? 'Stock OK' : `Falta (hay ${ing.stock_actual_producto} ${ing.unidad_base_producto})`}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ))}
             </div>
+          </div>
+        )}
 
-            <div style={{ fontSize: '0.85em', color: '#aaa', marginBottom: '8px' }}>
-              Mostrando detalle individual:{' '}
-              <strong style={{ color: '#fff' }}>
-                {filtroPatologia === 'TODAS' ? 'Todos los pacientes' : filtroPatologia}
-              </strong>{' '}
-              ({pacientesFiltrados.length})
+        {/* =========================================================
+            PESTAÑA 3: COCINA — RECETAS RECIBIDAS, DESPACHO Y MERMAS
+        ========================================================= */}
+        {tabActiva === 'cocina' && (
+          <div className="grid-2">
+            <div>
+              <div className="card">
+                <div className="card-header">
+                  <h2 className="card-title">📤 Salida Manual / Merma (Descuento FIFO)</h2>
+                </div>
+                <form onSubmit={handleRegistrarConsumoManual}>
+                  <div className="form-group">
+                    <label>Producto</label>
+                    <select
+                      required
+                      value={consumoForm.id_producto}
+                      onChange={(e) => {
+                        const prod = productos.find((p) => p.id_producto === Number(e.target.value));
+                        setConsumoForm({
+                          ...consumoForm,
+                          id_producto: e.target.value,
+                          unidad_consumo: prod ? prod.unidad_base : 'kg',
+                        });
+                      }}
+                    >
+                      <option value="">-- Seleccionar producto --</option>
+                      {productos.map((p) => (
+                        <option key={p.id_producto} value={p.id_producto}>
+                          {p.nombre_producto} (Disp: {p.stock_actual} {p.unidad_base})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>Cantidad</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        required
+                        value={consumoForm.cantidad_consumida}
+                        onChange={(e) => setConsumoForm({ ...consumoForm, cantidad_consumida: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Unidad</label>
+                      <select
+                        value={consumoForm.unidad_consumo}
+                        onChange={(e) => setConsumoForm({ ...consumoForm, unidad_consumo: e.target.value })}
+                      >
+                        <option value="kg">kg</option>
+                        <option value="g">g</option>
+                        <option value="L">L</option>
+                        <option value="ml">ml</option>
+                        <option value="unidad">unidad</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Motivo</label>
+                    <select
+                      value={consumoForm.motivo}
+                      onChange={(e) => setConsumoForm({ ...consumoForm, motivo: e.target.value })}
+                    >
+                      <option value="Preparación en cocina">Preparación general en cocina</option>
+                      <option value="MERMA / DESCARTE - Vencimiento">Merma / Descarte por vencimiento</option>
+                      <option value="MERMA / DESCARTE - Mal estado">Merma / Descarte por mal estado</option>
+                    </select>
+                  </div>
+
+                  <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                    Descontar Stock por FIFO
+                  </button>
+                </form>
+              </div>
+
+              <div className="card">
+                <div className="card-header">
+                  <h2 className="card-title">🚨 Enviar Alerta Manual de Faltante</h2>
+                </div>
+                <form onSubmit={handleCrearReporteManual}>
+                  <div className="form-group">
+                    <label>Producto Faltante</label>
+                    <input
+                      required
+                      placeholder="Ej. Pechuga de pollo"
+                      value={reporteForm.producto_solicitado}
+                      onChange={(e) => setReporteForm({ ...reporteForm, producto_solicitado: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>Cantidad Necesaria</label>
+                      <input
+                        required
+                        placeholder="Ej. 5 kg"
+                        value={reporteForm.cantidad_necesaria}
+                        onChange={(e) => setReporteForm({ ...reporteForm, cantidad_necesaria: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Urgencia</label>
+                      <select
+                        value={reporteForm.urgencia}
+                        onChange={(e) => setReporteForm({ ...reporteForm, urgencia: e.target.value })}
+                      >
+                        <option value="ALTA">Alta (Inmediata)</option>
+                        <option value="MEDIA">Media</option>
+                        <option value="BAJA">Baja</option>
+                      </select>
+                    </div>
+                  </div>
+                  <button type="submit" className="btn btn-warning" style={{ width: '100%' }}>
+                    Enviar Alerta a Supervisor / Admin
+                  </button>
+                </form>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '250px', overflowY: 'auto' }}>
-              {pacientesFiltrados.map((pac) => (
-                <div
-                  key={pac.id_paciente}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    background: '#2a2a2a',
-                    padding: '10px 14px',
-                    borderRadius: '4px',
-                    borderLeft: '4px solid #8b5cf6'
-                  }}
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">🍽️ Recetas Recibidas de Nutrición</h2>
+                <select
+                  style={{ width: 'auto' }}
+                  value={filtroEstadoMenu}
+                  onChange={(e) => setFiltroEstadoMenu(e.target.value)}
                 >
-                  <div>
-                    <strong>
-                      {pac.nombre} {pac.apellido}
-                    </strong>{' '}
-                    (DNI: {pac.dni || 'N/A'}) -{' '}
-                    <span style={{ color: '#c4b5fd' }}>
-                      Hab: {pac.habitacion} | Cama: {pac.cama}
-                    </span>
-                    <div style={{ fontSize: '0.85em', color: '#ddd', marginTop: '3px' }}>
-                      Categoría:{' '}
-                      <span
-                        style={{
-                          background: '#4c1d95',
-                          padding: '2px 7px',
-                          borderRadius: '4px',
-                          fontSize: '0.9em'
-                        }}
-                      >
-                        {pac.patologia}
-                      </span>{' '}
-                      | Acompañante: <em>{pac.acompanante}</em>
+                  <option value="TODOS">Todos</option>
+                  <option value="PENDIENTE">⏳ Pendientes</option>
+                  <option value="DESPACHADO">✓ Despachados</option>
+                </select>
+              </div>
+
+              {menusFiltrados.map((m) => (
+                <div key={m.id_menu} className="menu-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <div>
+                      <span className="badge badge-blue">{m.turno_comida}</span>{' '}
+                      <span className={`badge ${m.estado === 'DESPACHADO' ? 'badge-green' : 'badge-amber'}`}>
+                        {m.estado}
+                      </span>
+                      <h3 style={{ fontSize: '1.05rem', marginTop: '0.35rem' }}>{m.nombre_menu}</h3>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                        Paciente: <strong>{m.paciente ? `${m.paciente.nombre} ${m.paciente.apellido}` : 'General'}</strong> | Hab. {m.paciente?.habitacion} Cama {m.paciente?.cama} | Patología: <strong>{m.paciente?.patologia}</strong>
+                      </div>
                     </div>
-                    {pac.observaciones && (
-                      <div style={{ fontSize: '0.82em', color: '#fbbf24', marginTop: '3px' }}>
-                        Obs. Clínica: {pac.observaciones}
+
+                    {m.estado === 'DESPACHADO' && m.hora_despacho && (
+                      <div className="badge badge-green">
+                        🕒 Despachado: {new Date(m.hora_despacho).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })} hs
                       </div>
                     )}
                   </div>
 
-                  {esGestorOperativo && (
-                    <button
-                      onClick={() => handleEliminarPaciente(pac.id_paciente)}
-                      style={{
-                        background: '#dc2626',
-                        color: '#fff',
-                        border: 'none',
-                        padding: '6px 10px',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        fontSize: '0.8em',
-                        fontWeight: 'bold'
-                      }}
-                    >
-                      Dar Alta / Eliminar
-                    </button>
+                  {m.descripcion_dieta && (
+                    <div style={{ marginTop: '0.5rem', padding: '0.5rem 0.75rem', background: 'var(--primary-soft)', borderRadius: '8px', fontSize: '0.85rem' }}>
+                      <strong>Indicaciones de Nutrición:</strong> {m.descripcion_dieta}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: '0.75rem' }}>
+                    {(m.ingredientes || []).map((ing) => (
+                      <div key={ing.id_menu_ingrediente} className="ingrediente-chip">
+                        <span>
+                          <strong>{ing.producto?.nombre_producto}</strong>: {ing.cantidad_ingrediente} {ing.unidad_medida}
+                          {ing.preparacion_nota ? ` (${ing.preparacion_nota})` : ''}
+                        </span>
+                        <span className={`badge ${ing.alcanza ? 'badge-green' : 'badge-red'}`}>
+                          {ing.alcanza
+                            ? `✓ Hay ${ing.stock_actual_producto} ${ing.unidad_base_producto}`
+                            : `✕ Falta (hay ${ing.stock_actual_producto} ${ing.unidad_base_producto})`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {m.estado === 'PENDIENTE' && (
+                    <div style={{ marginTop: '0.85rem', display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                      {m.listo_para_despachar ? (
+                        <button className="btn btn-success" onClick={() => handleDespacharMenu(m.id_menu)}>
+                          ✓ Confirmar Preparación y Despachar Menú
+                        </button>
+                      ) : (
+                        <>
+                          <div style={{ width: '100%', fontSize: '0.82rem', color: 'var(--danger)', fontWeight: 600 }}>
+                            No se puede despachar porque faltan ingredientes en el inventario.
+                          </div>
+                          <button className="btn btn-warning" onClick={() => handleAlertarFaltanteMenu(m.id_menu)}>
+                            🚨 Alertar Faltante al Supervisor y Administrador
+                          </button>
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
             </div>
-          </>
+          </div>
         )}
-      </div>
 
-      {/* ===================================================================== */}
-      {/* MÓDULOS OPERATIVOS: ADMINISTRADOR Y SUPERVISOR                        */}
-      {/* ===================================================================== */}
-      {esGestorOperativo && (
-        <>
-          {/* 1. ALTA DE PACIENTE */}
-          <div
-            style={{
-              background: '#1e1e1e',
-              padding: '20px',
-              borderRadius: '8px',
-              marginBottom: '25px',
-              border: '1px solid #8b5cf6'
-            }}
-          >
-            <h3 style={{ marginTop: 0, color: '#a78bfa' }}>Registrar Ingreso de Paciente</h3>
-            {mensajePaciente && (
-              <p style={{ color: mensajePaciente.includes('éxito') ? '#4ade80' : '#ef4444' }}>{mensajePaciente}</p>
-            )}
-            <form onSubmit={handleCrearPaciente} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <input
-                  type="text"
-                  placeholder="Nombre del Paciente"
-                  value={formDataPaciente.nombre}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, nombre: e.target.value })}
-                  required
-                  style={{ flex: 1, minWidth: '160px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <input
-                  type="text"
-                  placeholder="Apellido"
-                  value={formDataPaciente.apellido}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, apellido: e.target.value })}
-                  required
-                  style={{ flex: 1, minWidth: '160px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <input
-                  type="text"
-                  placeholder="DNI"
-                  value={formDataPaciente.dni}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, dni: e.target.value })}
-                  style={{ flex: 1, minWidth: '140px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <select
-                  value={formDataPaciente.patologia}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, patologia: e.target.value })}
-                  required
-                  style={{ flex: 2, minWidth: '220px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                >
-                  {PATOLOGIAS_PREDEFINIDAS.map((pat) => (
-                    <option key={pat} value={pat}>
-                      {pat}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  placeholder="Habitación (ej. 102)"
-                  value={formDataPaciente.habitacion}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, habitacion: e.target.value })}
-                  style={{ flex: 1, minWidth: '120px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <input
-                  type="text"
-                  placeholder="Cama (ej. B)"
-                  value={formDataPaciente.cama}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, cama: e.target.value })}
-                  style={{ flex: 1, minWidth: '120px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <input
-                  type="text"
-                  placeholder="Observaciones clínicas opcionales"
-                  value={formDataPaciente.observaciones}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, observaciones: e.target.value })}
-                  style={{ flex: 1, minWidth: '200px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <input
-                  type="text"
-                  placeholder="Acompañante/s"
-                  value={formDataPaciente.acompanante}
-                  onChange={(e) => setFormDataPaciente({ ...formDataPaciente, acompanante: e.target.value })}
-                  style={{ flex: 1, minWidth: '200px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-              </div>
-
-              <button
-                type="submit"
-                style={{ padding: '10px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-              >
-                Registrar Ingreso de Paciente
-              </button>
-            </form>
-          </div>
-
-          {/* 2. REPORTES DE FALTANTES DESDE COCINA */}
-          <div
-            style={{
-              background: '#1e1e1e',
-              padding: '20px',
-              borderRadius: '8px',
-              marginBottom: '25px',
-              border: '1px solid #f59e0b'
-            }}
-          >
-            <h3 style={{ marginTop: 0, color: '#fbbf24' }}>Pedidos y Reportes de Faltantes (Cocina)</h3>
-            {reportes.length === 0 ? (
-              <p style={{ color: '#888', margin: 0 }}>No hay pedidos ni reportes pendientes de cocina.</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {reportes.map((rep) => (
-                  <div
-                    key={rep.id_reporte}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      background: '#2a2a2a',
-                      padding: '12px 15px',
-                      borderRadius: '4px',
-                      borderLeft: rep.urgencia === 'Urgente' ? '4px solid #ef4444' : '4px solid #f59e0b'
-                    }}
-                  >
-                    <div>
-                      <span
-                        style={{
-                          background: rep.urgencia === 'Urgente' ? '#7f1d1d' : '#78350f',
-                          color: '#fff',
-                          padding: '2px 8px',
-                          borderRadius: '4px',
-                          fontSize: '0.75em',
-                          fontWeight: 'bold',
-                          marginRight: '8px'
-                        }}
-                      >
-                        {rep.urgencia.toUpperCase()}
-                      </span>
-                      <strong>{rep.producto_solicitado}</strong> - Cantidad: <strong>{rep.cantidad_necesaria}</strong>
-                      {rep.observacion && (
-                        <p style={{ margin: '4px 0 0', color: '#ccc', fontSize: '0.85em' }}>Nota: {rep.observacion}</p>
-                      )}
-                      <small style={{ color: '#888' }}>
-                        Reportado por: {rep.usuario ? `${rep.usuario.name} ${rep.usuario.surname}` : 'Cocinero'}
-                      </small>
-                    </div>
-                    <button
-                      onClick={() => handleResolverReporte(rep.id_reporte)}
-                      style={{
-                        background: '#059669',
-                        color: '#fff',
-                        border: 'none',
-                        padding: '6px 12px',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        fontWeight: 'bold',
-                        fontSize: '0.85em'
-                      }}
-                    >
-                      Marcar Resuelto
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* 3. ALERTAS DE STOCK MÍNIMO */}
-          <div
-            style={{
-              background: '#1e1e1e',
-              padding: '20px',
-              borderRadius: '8px',
-              marginBottom: '25px',
-              border: '1px solid #ef4444'
-            }}
-          >
-            <h3 style={{ marginTop: 0, color: '#f87171' }}>Alertas de Stock Mínimo y Reposición</h3>
-            {productos.filter((p) => parseFloat(p.stock_actual) <= parseFloat(p.stock_minimo)).length === 0 ? (
-              <p style={{ color: '#888', margin: 0 }}>Todo el inventario está en niveles óptimos.</p>
-            ) : (
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {productos
-                  .filter((p) => parseFloat(p.stock_actual) <= parseFloat(p.stock_minimo))
-                  .map((prodCritico) => (
-                    <li
-                      key={`stock-${prodCritico.id_producto}`}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        background: '#2a2a2a',
-                        padding: '10px 15px',
-                        borderRadius: '4px',
-                        borderLeft: '4px solid #ef4444'
-                      }}
-                    >
-                      <span>
-                        <strong>{prodCritico.nombre_producto}</strong> está bajo mínimos. Disponible:{' '}
-                        <span style={{ color: '#f87171' }}>
-                          {prodCritico.stock_actual} {prodCritico.unidad_base}
-                        </span>{' '}
-                        (Mínimo: {prodCritico.stock_minimo}).
-                      </span>
-                      <span
-                        style={{
-                          background: '#7f1d1d',
-                          color: '#fca5a5',
-                          padding: '4px 10px',
-                          borderRadius: '4px',
-                          fontSize: '0.85em',
-                          fontWeight: 'bold'
-                        }}
-                      >
-                        Reposición Requerida
-                      </span>
-                    </li>
-                  ))}
-              </ul>
-            )}
-          </div>
-
-          {/* 4. INGRESO DE PRODUCTOS / COMPRAS */}
-          <div
-            style={{
-              background: '#1e1e1e',
-              padding: '20px',
-              borderRadius: '8px',
-              marginBottom: '25px',
-              border: '1px solid #3b82f6'
-            }}
-          >
-            <h3 style={{ marginTop: 0, color: '#60a5fa' }}>
-              Administrar Productos / Registrar Compra de Stock
-            </h3>
-            {mensajeProducto && (
-              <p style={{ color: mensajeProducto.includes('éxito') || mensajeProducto.includes('sumaron') ? '#4ade80' : '#ef4444' }}>
-                {mensajeProducto}
-              </p>
-            )}
-            <form onSubmit={handleCrearProducto} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <input
-                  type="text"
-                  placeholder="Nombre (ej. Arroz Lucchetti)"
-                  value={formDataProducto.nombre_producto}
-                  onChange={(e) => setFormDataProducto({ ...formDataProducto, nombre_producto: e.target.value })}
-                  required
-                  style={{ flex: 2, minWidth: '200px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <select
-                  value={formDataProducto.unidad_base}
-                  onChange={(e) => setFormDataProducto({ ...formDataProducto, unidad_base: e.target.value })}
-                  required
-                  style={{ flex: 1, minWidth: '150px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                >
-                  <option value="" disabled>
-                    Seleccione unidad base
-                  </option>
-                  <option value="Unidad">Unidad(es)</option>
-                  <option value="Kg">Kilogramos (Kg)</option>
-                  <option value="Gr">Gramos (Gr)</option>
-                  <option value="Lt">Litros (Lt)</option>
-                </select>
-              </div>
-              <input
-                type="text"
-                placeholder="Descripción / Categoría (ej. Granos, Carnes, Verduras)"
-                value={formDataProducto.descripcion}
-                onChange={(e) => setFormDataProducto({ ...formDataProducto, descripcion: e.target.value })}
-                style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-              />
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Cantidad comprada / Stock inicial"
-                  value={formDataProducto.stock_actual}
-                  onChange={(e) => setFormDataProducto({ ...formDataProducto, stock_actual: e.target.value })}
-                  required
-                  style={{ flex: 1, minWidth: '150px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Stock Mínimo de Alerta"
-                  value={formDataProducto.stock_minimo}
-                  onChange={(e) => setFormDataProducto({ ...formDataProducto, stock_minimo: e.target.value })}
-                  required
-                  style={{ flex: 1, minWidth: '150px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <input
-                  type="text"
-                  placeholder="Nota de compra / remito (opcional)"
-                  value={formDataProducto.observacion}
-                  onChange={(e) => setFormDataProducto({ ...formDataProducto, observacion: e.target.value })}
-                  style={{ flex: 2, minWidth: '180px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-              </div>
-              <button
-                type="submit"
-                style={{ padding: '10px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-              >
-                Guardar / Sumar Stock
-              </button>
-            </form>
-          </div>
-
-          {/* 5. GESTIÓN DE PERSONAL (EXCLUSIVA DE ADMINISTRADOR) */}
-          {usuario.rol === 'administrador' && (
-            <div
-              style={{
-                background: '#1e1e1e',
-                padding: '20px',
-                borderRadius: '8px',
-                marginBottom: '25px',
-                border: '1px solid #3b82f6'
-              }}
-            >
-              <h3 style={{ marginTop: 0, color: '#60a5fa' }}>Gestión de Personal (Alta y Listado)</h3>
-              {mensajeUser && (
-                <p style={{ color: mensajeUser.includes('éxito') ? '#4ade80' : '#ef4444' }}>{mensajeUser}</p>
-              )}
-              <form
-                onSubmit={handleCrearUsuario}
-                style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '20px' }}
-              >
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                  <input
-                    type="text"
-                    placeholder="Nombre"
-                    value={formDataUser.name}
-                    onChange={(e) => setFormDataUser({ ...formDataUser, name: e.target.value })}
-                    required
-                    style={{ flex: 1, minWidth: '140px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Apellido"
-                    value={formDataUser.surname}
-                    onChange={(e) => setFormDataUser({ ...formDataUser, surname: e.target.value })}
-                    required
-                    style={{ flex: 1, minWidth: '140px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="DNI"
-                    value={formDataUser.dni}
-                    onChange={(e) => setFormDataUser({ ...formDataUser, dni: e.target.value })}
-                    style={{ flex: 1, minWidth: '120px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                  />
+        {/* =========================================================
+            PESTAÑA 4: PACIENTES, ACOMPAÑANTES E HISTORIAL MÉDICO
+        ========================================================= */}
+        {tabActiva === 'pacientes' && (
+          <div className={esAdminOSup ? 'grid-2' : ''}>
+            {esAdminOSup && (
+              <div className="card">
+                <div className="card-header">
+                  <h2 className="card-title">
+                    {pacienteEditandoId ? '✏️ Editar Ficha y Acompañante' : '🏥 Ingreso de Paciente y Acompañante'}
+                  </h2>
                 </div>
+                <form onSubmit={handleGuardarPaciente}>
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>Nombre Paciente</label>
+                      <input required value={pacienteForm.nombre} onChange={(e) => setPacienteForm({ ...pacienteForm, nombre: e.target.value })} />
+                    </div>
+                    <div className="form-group">
+                      <label>Apellido Paciente</label>
+                      <input required value={pacienteForm.apellido} onChange={(e) => setPacienteForm({ ...pacienteForm, apellido: e.target.value })} />
+                    </div>
+                  </div>
+
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>DNI Paciente</label>
+                      <input required value={pacienteForm.dni} onChange={(e) => setPacienteForm({ ...pacienteForm, dni: e.target.value })} />
+                    </div>
+                    <div className="form-group">
+                      <label>Celular Paciente</label>
+                      <input value={pacienteForm.celular} onChange={(e) => setPacienteForm({ ...pacienteForm, celular: e.target.value })} />
+                    </div>
+                  </div>
+
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label>Habitación</label>
+                      <input required value={pacienteForm.habitacion} onChange={(e) => setPacienteForm({ ...pacienteForm, habitacion: e.target.value })} />
+                    </div>
+                    <div className="form-group">
+                      <label>Cama</label>
+                      <input required value={pacienteForm.cama} onChange={(e) => setPacienteForm({ ...pacienteForm, cama: e.target.value })} />
+                    </div>
+                    <div className="form-group">
+                      <label>Patología / Dieta</label>
+                      <select value={pacienteForm.patologia} onChange={(e) => setPacienteForm({ ...pacienteForm, patologia: e.target.value })}>
+                        <option value="General">General</option>
+                        <option value="Diabetes">Diabetes</option>
+                        <option value="Celíaca">Celíaca</option>
+                        <option value="Hiposódica">Hiposódica</option>
+                        <option value="Blanda / Gástrica">Blanda / Gástrica</option>
+                        <option value="Post-Operatorio">Post-Operatorio</option>
+                        <option value="Renal">Renal</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ background: 'var(--bg-soft)', padding: '0.85rem', borderRadius: '12px', marginBottom: '0.85rem', border: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>
+                      🤝 Datos del Acompañante (quedan registrados en el historial médico)
+                    </div>
+                    <div className="form-grid">
+                      <div className="form-group">
+                        <label>Nombre y Apellido Acompañante</label>
+                        <input value={pacienteForm.acompanante} onChange={(e) => setPacienteForm({ ...pacienteForm, acompanante: e.target.value })} />
+                      </div>
+                      <div className="form-group">
+                        <label>DNI Acompañante</label>
+                        <input value={pacienteForm.acompanante_dni} onChange={(e) => setPacienteForm({ ...pacienteForm, acompanante_dni: e.target.value })} />
+                      </div>
+                    </div>
+                    <div className="form-grid">
+                      <div className="form-group">
+                        <label>Celular Acompañante</label>
+                        <input value={pacienteForm.acompanante_celular} onChange={(e) => setPacienteForm({ ...pacienteForm, acompanante_celular: e.target.value })} />
+                      </div>
+                      <div className="form-group">
+                        <label>Parentesco / Vínculo</label>
+                        <input placeholder="Ej. Madre, Esposo/a, Hijo/a" value={pacienteForm.acompanante_parentesco} onChange={(e) => setPacienteForm({ ...pacienteForm, acompanante_parentesco: e.target.value })} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Observaciones Médicas</label>
+                    <textarea rows={2} value={pacienteForm.observaciones} onChange={(e) => setPacienteForm({ ...pacienteForm, observaciones: e.target.value })} />
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+                      {pacienteEditandoId ? 'Guardar Cambios' : 'Registrar Ingreso'}
+                    </button>
+                    {pacienteEditandoId && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => {
+                          setPacienteEditandoId(null);
+                          setPacienteForm({
+                            nombre: '', apellido: '', dni: '', celular: '', patologia: 'General', observaciones: '',
+                            habitacion: '', cama: '', acompanante: '', acompanante_dni: '', acompanante_celular: '', acompanante_parentesco: '',
+                          });
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+            )}
+
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">📋 Censo Clínico e Historial de Pacientes</h2>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.84rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    style={{ width: 'auto' }}
+                    checked={verPacientesAlta}
+                    onChange={(e) => setVerPacientesAlta(e.target.checked)}
+                  />
+                  Ver dados de alta
+                </label>
+              </div>
+
+              <div className="search-bar">
                 <input
-                  type="email"
-                  placeholder="Correo electrónico"
-                  value={formDataUser.email}
-                  onChange={(e) => setFormDataUser({ ...formDataUser, email: e.target.value })}
-                  required
-                  style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
+                  className="search-input"
+                  placeholder="🔍 Buscar paciente, DNI, habitación, patología o acompañante..."
+                  value={buscarPaciente}
+                  onChange={(e) => setBuscarPaciente(e.target.value)}
                 />
-                <input
-                  type="password"
-                  placeholder="Contraseña"
-                  value={formDataUser.password}
-                  onChange={(e) => setFormDataUser({ ...formDataUser, password: e.target.value })}
-                  required
-                  style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Hab / Cama</th>
+                      <th>Paciente</th>
+                      <th>Patología</th>
+                      <th>Acompañante</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pacientesFiltrados.map((p) => (
+                      <tr key={p.id_paciente}>
+                        <td>
+                          <strong>Hab. {p.habitacion}</strong>
+                          <div>Cama {p.cama}</div>
+                          <span className={`badge ${p.activo ? 'badge-green' : 'badge-amber'}`}>
+                            {p.activo ? 'Internado' : 'Alta médica'}
+                          </span>
+                        </td>
+                        <td>
+                          <strong>{p.nombre} {p.apellido}</strong>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                            DNI: {p.dni} {p.celular ? `| Tel: ${p.celular}` : ''}
+                          </div>
+                        </td>
+                        <td>
+                          <span className="badge badge-purple">{p.patologia}</span>
+                          {p.observaciones && (
+                            <div style={{ fontSize: '0.78rem', marginTop: '0.25rem' }}>{p.observaciones}</div>
+                          )}
+                        </td>
+                        <td>
+                          {p.acompanante ? (
+                            <div style={{ fontSize: '0.82rem' }}>
+                              <strong>{p.acompanante}</strong> ({p.acompanante_parentesco || 'Familiar'})
+                              <div style={{ color: 'var(--text-muted)' }}>
+                                DNI: {p.acompanante_dni || 'S/D'} | Tel: {p.acompanante_celular || 'S/D'}
+                              </div>
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Sin acompañante</span>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                            <button className="btn btn-ghost btn-sm" onClick={() => verHistorialMedico(p.id_paciente)}>
+                              📄 Historia Médica
+                            </button>
+                            {esAdminOSup && p.activo && (
+                              <>
+                                <button className="btn btn-primary btn-sm" onClick={() => cargarPacienteParaEditar(p)}>
+                                  ✏️ Editar
+                                </button>
+                                <button className="btn btn-danger btn-sm" onClick={() => handleDarAltaPaciente(p)}>
+                                  Alta Médica
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================
+            PESTAÑA 5: COMPRAS, ALERTAS Y AUDITORÍA CATEGORIZADA
+        ========================================================= */}
+        {tabActiva === 'reportes-auditoria' && esAdminOSup && (
+          <div>
+            {/* ALERTAS DE FALTANTES */}
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">🚨 Alertas de Faltantes Pendientes ({reportes.length})</h2>
+              </div>
+              {reportes.length === 0 ? (
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No hay alertas pendientes de cocina.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Producto Solicitado</th>
+                        <th>Cantidad</th>
+                        <th>Urgencia</th>
+                        <th>Detalle</th>
+                        <th>Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reportes.map((r) => (
+                        <tr key={r.id_reporte}>
+                          <td><strong>{r.producto_solicitado}</strong></td>
+                          <td>{r.cantidad_necesaria}</td>
+                          <td><span className="badge badge-red">{r.urgencia}</span></td>
+                          <td>{r.observacion}</td>
+                          <td>
+                            <button className="btn btn-success btn-sm" onClick={() => handleResolverReporte(r.id_reporte)}>
+                              ✓ Marcar Resuelto
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* AUDITORÍA CATEGORIZADA */}
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">🛡️ Auditoría del Sistema por Categoría</h2>
                 <select
-                  value={formDataUser.rol}
-                  onChange={(e) => setFormDataUser({ ...formDataUser, rol: e.target.value })}
-                  style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
+                  style={{ width: 'auto' }}
+                  value={filtroCatAuditoria}
+                  onChange={(e) => setFiltroCatAuditoria(e.target.value)}
                 >
-                  <option value="cocinero">Cocinero</option>
-                  <option value="nutricionista">Nutricionista</option>
-                  <option value="supervisor">Supervisor</option>
-                  <option value="administrador">Administrador</option>
+                  <option value="TODAS">Todas las categorías</option>
+                  <option value="USUARIOS_SEGURIDAD">🔐 Usuarios, Perfiles y Contraseñas</option>
+                  <option value="PACIENTES_CLINICA">🏥 Pacientes, Acompañantes y Altas</option>
+                  <option value="INVENTARIO_FIFO">📦 Inventario, Lotes FIFO y Mermas</option>
+                  <option value="COCINA_MENUS">🍽️ Prescripción y Despacho de Menús</option>
+                  <option value="REPORTES">🚨 Alertas de Faltantes</option>
                 </select>
-                <button
-                  type="submit"
-                  style={{ padding: '10px', background: '#059669', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-                >
-                  Crear Personal
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Fecha y Hora</th>
+                      <th>Categoría</th>
+                      <th>Usuario / Rol</th>
+                      <th>Acción</th>
+                      <th>Detalle</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditorias.map((a) => (
+                      <tr key={a.id_auditoria}>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
+                          {new Date(a.fecha_evento).toLocaleString('es-AR')}
+                        </td>
+                        <td>
+                          <span className="badge badge-purple">{a.categoria}</span>
+                        </td>
+                        <td>
+                          <strong>{a.nombre_usuario}</strong>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                            {a.rol_usuario}
+                          </div>
+                        </td>
+                        <td><span className="badge badge-blue">{a.accion}</span></td>
+                        <td>{a.detalle}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* RESUMEN MENSUAL DE COMPRAS Y CONSUMOS */}
+            <div className="grid-2">
+              <div className="card">
+                <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>📥 Resumen Mensual de Compras</h3>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mes</th>
+                      <th>Ingresos</th>
+                      <th>Total Unidades</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(comprasData.resumenMensual || []).map((rm) => (
+                      <tr key={rm.mes}>
+                        <td><strong>{rm.mes}</strong></td>
+                        <td>{rm.cantidad_operaciones}</td>
+                        <td>{rm.total_unidades}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="card">
+                <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>📤 Resumen Diario de Cocina vs. Mermas</h3>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Cocina</th>
+                      <th>Mermas</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(consumosData.resumenDiario || []).map((rd) => (
+                      <tr key={rd.fecha}>
+                        <td><strong>{rd.fecha}</strong></td>
+                        <td>{rd.total_cocina}</td>
+                        <td style={{ color: rd.total_merma > 0 ? 'var(--danger)' : 'inherit' }}>{rd.total_merma}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================
+            PESTAÑA 6: ADMINISTRACIÓN DE PERSONAL Y ROLES (SOLO ADMIN)
+        ========================================================= */}
+        {tabActiva === 'usuarios' && esAdmin && (
+          <div className="grid-2">
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  {usuarioEditandoId ? '✏️ Editar Personal' : '👤 Registrar Nuevo Personal'}
+                </h2>
+              </div>
+              <form onSubmit={handleGuardarUsuarioAdmin}>
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Nombre</label>
+                    <input required value={nuevoUsuarioForm.name} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, name: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Apellido</label>
+                    <input required value={nuevoUsuarioForm.surname} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, surname: e.target.value })} />
+                  </div>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>DNI</label>
+                    <input value={nuevoUsuarioForm.dni} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, dni: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Celular</label>
+                    <input value={nuevoUsuarioForm.celular} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, celular: e.target.value })} />
+                  </div>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Email Institucional</label>
+                    <input type="email" required value={nuevoUsuarioForm.email} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, email: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Rol en el Hospital</label>
+                    <select value={nuevoUsuarioForm.rol} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, rol: e.target.value })}>
+                      <option value="cocinero">Cocinero</option>
+                      <option value="nutricionista">Nutricionista</option>
+                      <option value="supervisor">Supervisor</option>
+                      <option value="administrador">Administrador</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Matrícula (opcional)</label>
+                    <input value={nuevoUsuarioForm.matricula} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, matricula: e.target.value })} />
+                  </div>
+                  {!usuarioEditandoId && (
+                    <div className="form-group">
+                      <label>Contraseña Inicial</label>
+                      <input type="password" required value={nuevoUsuarioForm.password} onChange={(e) => setNuevoUsuarioForm({ ...nuevoUsuarioForm, password: e.target.value })} />
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+                    {usuarioEditandoId ? 'Guardar Cambios' : 'Crear Cuenta'}
+                  </button>
+                  {usuarioEditandoId && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => {
+                        setUsuarioEditandoId(null);
+                        setNuevoUsuarioForm({ name: '', surname: '', dni: '', celular: '', matricula: '', email: '', password: '', rol: 'cocinero' });
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">👥 Cuentas del Hospital</h2>
+              </div>
+              <div className="search-bar">
+                <input
+                  className="search-input"
+                  placeholder="🔍 Buscar por nombre, DNI, email o rol..."
+                  value={buscarUsuario}
+                  onChange={(e) => setBuscarUsuario(e.target.value)}
+                />
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Personal</th>
+                      <th>DNI / Celular</th>
+                      <th>Rol</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usuariosFiltrados.map((u) => (
+                      <tr key={u.id_usuario}>
+                        <td>
+                          <strong>{u.name} {u.surname}</strong>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{u.email}</div>
+                        </td>
+                        <td>
+                          <div>DNI: {u.dni || 'S/D'}</div>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Tel: {u.celular || 'S/D'}</div>
+                        </td>
+                        <td><span className="badge badge-blue">{u.rol}</span></td>
+                        <td>
+                          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => {
+                                setUsuarioEditandoId(u.id_usuario);
+                                setNuevoUsuarioForm({
+                                  name: u.name,
+                                  surname: u.surname,
+                                  dni: u.dni || '',
+                                  celular: u.celular || '',
+                                  matricula: u.matricula || '',
+                                  email: u.email,
+                                  password: '',
+                                  rol: u.rol,
+                                });
+                              }}
+                            >
+                              ✏️ Editar
+                            </button>
+                            <button
+                              className="btn btn-warning btn-sm"
+                              onClick={() => setResetPassModal({ abierto: true, user: u, password_temporal: '' })}
+                            >
+                              🔑 Clave Temp.
+                            </button>
+                            {u.rol !== 'administrador' && u.id_usuario !== usuarioActual.id_usuario && (
+                              <button className="btn btn-danger btn-sm" onClick={() => handleEliminarUsuarioAdmin(u)}>
+                                Eliminar
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================
+            PESTAÑA 7: MI CUENTA (ESTILO PERFIL DE RED SOCIAL)
+        ========================================================= */}
+        {tabActiva === 'mi-cuenta' && (
+          <div className="grid-2">
+            <div className="card">
+              <div className="profile-cover" style={{ background: perfilForm.avatar_color }} />
+              <div style={{ display: 'flex', alignItems: 'end', justifyContent: 'space-between', marginBottom: '1rem' }}>
+                <div className="profile-avatar-lg" style={{ background: perfilForm.avatar_color }}>
+                  {(perfilForm.name?.[0] || 'U') + (perfilForm.surname?.[0] || '')}
+                </div>
+                <span className="badge badge-blue" style={{ textTransform: 'uppercase' }}>{usuarioActual.rol}</span>
+              </div>
+
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 800 }}>
+                {perfilForm.name} {perfilForm.surname}
+              </h2>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', marginBottom: '1.25rem' }}>
+                {usuarioActual.email} • Todos los cambios quedan registrados en auditoría.
+              </p>
+
+              <form onSubmit={handleActualizarMiPerfil}>
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Nombre</label>
+                    <input required value={perfilForm.name} onChange={(e) => setPerfilForm({ ...perfilForm, name: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Apellido</label>
+                    <input required value={perfilForm.surname} onChange={(e) => setPerfilForm({ ...perfilForm, surname: e.target.value })} />
+                  </div>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>DNI</label>
+                    <input value={perfilForm.dni} onChange={(e) => setPerfilForm({ ...perfilForm, dni: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Celular</label>
+                    <input value={perfilForm.celular} onChange={(e) => setPerfilForm({ ...perfilForm, celular: e.target.value })} />
+                  </div>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Matrícula Profesional</label>
+                    <input value={perfilForm.matricula} onChange={(e) => setPerfilForm({ ...perfilForm, matricula: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Color de Perfil</label>
+                    <input type="color" value={perfilForm.avatar_color} onChange={(e) => setPerfilForm({ ...perfilForm, avatar_color: e.target.value })} style={{ height: '40px' }} />
+                  </div>
+                </div>
+
+                <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                  Guardar Datos de Perfil
                 </button>
               </form>
-
-              <h4 style={{ color: '#ccc', borderTop: '1px solid #333', paddingTop: '15px' }}>
-                Personal Registrado en el Sistema:
-              </h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
-                {usuariosLista.map((u) => (
-                  <div
-                    key={u.id_usuario}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      background: '#2a2a2a',
-                      padding: '8px 12px',
-                      borderRadius: '4px',
-                      gap: '8px',
-                      flexWrap: 'wrap'
-                    }}
-                  >
-                    <span>
-                      <strong>
-                        {u.name} {u.surname}
-                      </strong>{' '}
-                      (DNI: {u.dni || 'N/A'}) - <em>{u.email}</em> [{u.rol.toUpperCase()}]
-                    </span>
-                    <div style={{ display: 'flex', gap: '5px' }}>
-                      <button
-                        onClick={() => handleResetPassword(u.id_usuario, `${u.name} ${u.surname}`)}
-                        style={{
-                          background: '#d97706',
-                          color: '#fff',
-                          border: 'none',
-                          padding: '4px 8px',
-                          borderRadius: '4px',
-                          cursor: 'pointer',
-                          fontSize: '0.8em',
-                          fontWeight: 'bold'
-                        }}
-                      >
-                        Resetear Clave
-                      </button>
-                      {u.rol !== 'administrador' && (
-                        <button
-                          onClick={() => handleEliminarUsuario(u.id_usuario)}
-                          style={{
-                            background: '#dc2626',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '4px 8px',
-                            borderRadius: '4px',
-                            cursor: 'pointer',
-                            fontSize: '0.8em'
-                          }}
-                        >
-                          Eliminar
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
-          )}
-        </>
-      )}
 
-      {/* ===================================================================== */}
-      {/* ROL: NUTRICIONISTA                                                    */}
-      {/* ===================================================================== */}
-      {usuario.rol === 'nutricionista' && (
-        <div
-          style={{
-            background: '#1e1e1e',
-            padding: '20px',
-            borderRadius: '8px',
-            marginBottom: '25px',
-            border: '1px solid #10b981'
-          }}
-        >
-          <h3 style={{ marginTop: 0, color: '#34d399' }}>Módulo de Nutrición: Prescripción Diaria por Paciente</h3>
-          {mensajeMenu && (
-            <p style={{ color: mensajeMenu.includes('éxito') ? '#4ade80' : '#ef4444' }}>{mensajeMenu}</p>
-          )}
-          <form onSubmit={handleCrearMenu} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <select
-              value={formDataMenu.id_paciente}
-              onChange={(e) => setFormDataMenu({ ...formDataMenu, id_paciente: e.target.value })}
-              required
-              style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-            >
-              <option value="" disabled>
-                Seleccione Paciente Internado (Habitación / Cama / Patología)
-              </option>
-              {pacientes.map((pac) => (
-                <option key={pac.id_paciente} value={pac.id_paciente}>
-                  {pac.nombre} {pac.apellido} - Hab: {pac.habitacion} Cama: {pac.cama} | Patología: {pac.patologia}{' '}
-                  {pac.observaciones ? `(${pac.observaciones})` : ''}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={formDataMenu.nombre_menu}
-              onChange={(e) => setFormDataMenu({ ...formDataMenu, nombre_menu: e.target.value })}
-              required
-              style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-            >
-              <option value="" disabled>
-                Seleccione Protocolo de Dieta Hospitalaria
-              </option>
-              <option value="Dieta Hiposódica (Baja en Sodio)">Dieta Hiposódica (Baja en Sodio)</option>
-              <option value="Dieta para Diabéticos">Dieta para Diabéticos (Control Glucémico)</option>
-              <option value="Dieta Blanda / Gastrointestinal">Dieta Blanda / Gastrointestinal</option>
-              <option value="Dieta Celíaca (Libre de TACC)">Dieta Celíaca (Libre de TACC)</option>
-              <option value="Dieta Líquida / Post-Operatorio">Dieta Líquida / Post-Operatorio</option>
-              <option value="Dieta General">Dieta General / Estandarizada</option>
-            </select>
-
-            <input
-              type="text"
-              placeholder="Detalle del menú del día (Almuerzo / Cena y observaciones)"
-              value={formDataMenu.descripcion_dieta}
-              onChange={(e) => setFormDataMenu({ ...formDataMenu, descripcion_dieta: e.target.value })}
-              required
-              style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-            />
-
-            <button
-              type="submit"
-              style={{ padding: '10px', background: '#059669', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-            >
-              Asignar Dieta del Día al Paciente
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* ROL: COCINERO                                                         */}
-      {/* ===================================================================== */}
-      {usuario.rol === 'cocinero' && (
-        <>
-          <div
-            style={{
-              background: '#1e1e1e',
-              padding: '20px',
-              borderRadius: '8px',
-              marginBottom: '25px',
-              border: '1px solid #f59e0b'
-            }}
-          >
-            <h3 style={{ marginTop: 0, color: '#fbbf24' }}>Módulo de Cocina: Consumo o Reporte de Merma (Descarte)</h3>
-            {mensajeConsumo && (
-              <p style={{ color: mensajeConsumo.includes('éxito') ? '#4ade80' : '#ef4444' }}>{mensajeConsumo}</p>
-            )}
-            <form onSubmit={handleRegistrarConsumo} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <select
-                value={formDataConsumo.id_producto}
-                onChange={(e) => setFormDataConsumo({ ...formDataConsumo, id_producto: e.target.value })}
-                required
-                style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-              >
-                <option value="" disabled>
-                  Seleccione insumo del inventario
-                </option>
-                {productos.map((p) => (
-                  <option key={p.id_producto} value={p.id_producto}>
-                    {p.nombre_producto} (Stock Actual: {p.stock_actual} {p.unidad_base})
-                  </option>
-                ))}
-              </select>
-
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Cantidad"
-                  value={formDataConsumo.cantidad_consumida}
-                  onChange={(e) => setFormDataConsumo({ ...formDataConsumo, cantidad_consumida: e.target.value })}
-                  required
-                  style={{ flex: 2, minWidth: '150px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <select
-                  value={formDataConsumo.unidad_consumo}
-                  onChange={(e) => setFormDataConsumo({ ...formDataConsumo, unidad_consumo: e.target.value })}
-                  required
-                  style={{ flex: 1, minWidth: '130px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                >
-                  <option value="" disabled>
-                    Unidad
-                  </option>
-                  <option value="Unidad">Unidad(es)</option>
-                  <option value="Kg">Kilogramos (Kg)</option>
-                  <option value="Gr">Gramos (Gr)</option>
-                  <option value="Lt">Litros (Lt)</option>
-                </select>
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">🔐 Seguridad y Cambio de Contraseña</h2>
               </div>
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+                Si olvidaste tu clave y el Administrador te asignó una contraseña temporal, ingresala abajo como "Contraseña actual" y definí tu nueva clave personal.
+              </p>
 
-              <select
-                value={formDataConsumo.motivo}
-                onChange={(e) => setFormDataConsumo({ ...formDataConsumo, motivo: e.target.value })}
-                required
-                style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-              >
-                <option value="Preparación en cocina">Preparación de Menú Diario</option>
-                <option value="MERMA / DESCARTE: Producto Dañado o con Plagas (ej. gorgojos)">
-                  MERMA / DESCARTE: Dañado o con Plagas (Ej. Gorgojos)
-                </option>
-              </select>
-
-              <button
-                type="submit"
-                style={{ padding: '10px', background: '#d97706', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-              >
-                Procesar Operación
-              </button>
-            </form>
-          </div>
-
-          <div
-            style={{
-              background: '#1e1e1e',
-              padding: '20px',
-              borderRadius: '8px',
-              marginBottom: '25px',
-              border: '1px solid #ef4444'
-            }}
-          >
-            <h3 style={{ marginTop: 0, color: '#f87171' }}>Solicitar Insumos / Reportar Faltante al Administrador</h3>
-            {mensajeReporte && (
-              <p style={{ color: mensajeReporte.includes('enviado') ? '#4ade80' : '#ef4444' }}>{mensajeReporte}</p>
-            )}
-            <form onSubmit={handleEnviarReporte} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <input
-                  type="text"
-                  placeholder="Producto que falta o se necesita (ej. Aceite, Pollo, Sal)"
-                  value={formDataReporte.producto_solicitado}
-                  onChange={(e) => setFormDataReporte({ ...formDataReporte, producto_solicitado: e.target.value })}
-                  required
-                  style={{ flex: 2, minWidth: '180px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <input
-                  type="text"
-                  placeholder="Cantidad aproximada (ej. 10 Kg)"
-                  value={formDataReporte.cantidad_necesaria}
-                  onChange={(e) => setFormDataReporte({ ...formDataReporte, cantidad_necesaria: e.target.value })}
-                  style={{ flex: 1, minWidth: '130px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                />
-                <select
-                  value={formDataReporte.urgencia}
-                  onChange={(e) => setFormDataReporte({ ...formDataReporte, urgencia: e.target.value })}
-                  style={{ flex: 1, minWidth: '130px', padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-                >
-                  <option value="Normal">Prioridad Normal</option>
-                  <option value="Urgente">¡Urgente para hoy!</option>
-                </select>
-              </div>
-              <input
-                type="text"
-                placeholder="Observación adicional para el administrador (opcional)"
-                value={formDataReporte.observacion}
-                onChange={(e) => setFormDataReporte({ ...formDataReporte, observacion: e.target.value })}
-                style={{ padding: '10px', background: '#2a2a2a', color: '#fff', border: '1px solid #444', borderRadius: '4px' }}
-              />
-              <button
-                type="submit"
-                style={{ padding: '10px', background: '#dc2626', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-              >
-                Enviar Reporte al Administrador
-              </button>
-            </form>
-          </div>
-        </>
-      )}
-
-      {/* ===================================================================== */}
-      {/* MENÚS PLANIFICADOS DEL DÍA                                            */}
-      {/* ===================================================================== */}
-      <h3 style={{ borderBottom: '1px solid #333', paddingBottom: '8px' }}>
-        Menús Planificados del Día (Por Paciente):
-      </h3>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-          gap: '15px',
-          marginTop: '15px',
-          marginBottom: '30px'
-        }}
-      >
-        {menus.length === 0 ? (
-          <p style={{ color: '#888' }}>No hay menús registrados en el sistema.</p>
-        ) : (
-          menus.map((m) => (
-            <div
-              key={m.id_menu}
-              style={{
-                background: '#1e1e1e',
-                padding: '15px',
-                borderRadius: '6px',
-                border: '1px solid #333',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between'
-              }}
-            >
-              <div>
-                {m.Paciente ? (
-                  <div
-                    style={{
-                      background: '#2a2a2a',
-                      padding: '8px',
-                      borderRadius: '4px',
-                      marginBottom: '10px',
-                      borderLeft: '3px solid #8b5cf6'
-                    }}
-                  >
-                    <strong style={{ color: '#c4b5fd', display: 'block' }}>
-                      Paciente: {m.Paciente.nombre} {m.Paciente.apellido}
-                    </strong>
-                    <span style={{ fontSize: '0.85em', color: '#ddd' }}>
-                      Habitación: <strong>{m.Paciente.habitacion}</strong> | Cama: <strong>{m.Paciente.cama}</strong>
-                    </span>
-                    <div style={{ fontSize: '0.8em', color: '#aaa' }}>Categoría: {m.Paciente.patologia}</div>
-                  </div>
-                ) : (
-                  <div
-                    style={{
-                      background: '#2a2a2a',
-                      padding: '6px 8px',
-                      borderRadius: '4px',
-                      marginBottom: '10px',
-                      fontSize: '0.85em',
-                      color: '#aaa'
-                    }}
-                  >
-                    Menú General / Sin paciente asignado
-                  </div>
-                )}
-
-                <h4 style={{ margin: '0 0 5px 0', color: '#34d399' }}>{m.nombre_menu}</h4>
-                <p style={{ margin: '4px 0', color: '#ccc', fontSize: '0.9em' }}>{m.descripcion_dieta}</p>
-              </div>
-
-              {(usuario.rol === 'nutricionista' || esGestorOperativo) && (
-                <button
-                  onClick={() => handleEliminarMenu(m.id_menu)}
-                  style={{
-                    marginTop: '12px',
-                    background: '#dc2626',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '6px',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                    fontWeight: 'bold',
-                    fontSize: '0.85em'
-                  }}
-                >
-                  Actualizar / Eliminar Dieta
+              <form onSubmit={handleCambiarMiPassword}>
+                <div className="form-group">
+                  <label>Contraseña Actual (o Temporal)</label>
+                  <input
+                    type="password"
+                    required
+                    value={passForm.password_actual}
+                    onChange={(e) => setPassForm({ ...passForm, password_actual: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Nueva Contraseña Personal</label>
+                  <input
+                    type="password"
+                    required
+                    value={passForm.password_nueva}
+                    onChange={(e) => setPassForm({ ...passForm, password_nueva: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Confirmar Nueva Contraseña</label>
+                  <input
+                    type="password"
+                    required
+                    value={passForm.password_confirmar}
+                    onChange={(e) => setPassForm({ ...passForm, password_confirmar: e.target.value })}
+                  />
+                </div>
+                <button type="submit" className="btn btn-success" style={{ width: '100%' }}>
+                  Actualizar Mi Contraseña
                 </button>
-              )}
+              </form>
             </div>
-          ))
+          </div>
         )}
-      </div>
+      </main>
 
-      {/* ===================================================================== */}
-      {/* INVENTARIO ACTUAL EN STOCK                                            */}
-      {/* ===================================================================== */}
-      <h3 style={{ borderBottom: '1px solid #333', paddingBottom: '8px' }}>Inventario Actual en Stock:</h3>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-          gap: '15px',
-          marginTop: '15px',
-          marginBottom: '35px'
-        }}
-      >
-        {productos.length === 0 ? (
-          <p style={{ color: '#888' }}>No hay productos cargados en el stock.</p>
-        ) : (
-          productos.map((p) => (
-            <div
-              key={p.id_producto}
-              style={{
-                background: '#1e1e1e',
-                padding: '15px',
-                borderRadius: '6px',
-                border: '1px solid #333',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between'
-              }}
-            >
+      {/* MODAL HISTORIA MÉDICA DE PACIENTE Y ACOMPAÑANTE */}
+      {historialPacienteModal && (
+        <div className="modal-backdrop" onClick={() => setHistorialPacienteModal(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="card-header">
+              <h2 className="card-title">
+                📄 Historia Médica — {historialPacienteModal.nombre} {historialPacienteModal.apellido}
+              </h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setHistorialPacienteModal(null)}>✕</button>
+            </div>
+
+            <div style={{ background: 'var(--bg-soft)', padding: '0.85rem', borderRadius: '12px', marginBottom: '1rem', fontSize: '0.86rem' }}>
+              <div><strong>DNI:</strong> {historialPacienteModal.dni} | <strong>Patología:</strong> {historialPacienteModal.patologia}</div>
+              <div><strong>Ubicación:</strong> Habitación {historialPacienteModal.habitacion}, Cama {historialPacienteModal.cama}</div>
               <div>
-                <h4 style={{ margin: '0 0 4px 0', color: '#60a5fa' }}>{p.nombre_producto}</h4>
-                <p style={{ margin: '0 0 8px 0', color: '#888', fontSize: '0.8em', fontStyle: 'italic' }}>
-                  {p.descripcion || 'Sin categoría'}
-                </p>
-                <div
-                  style={{
-                    marginTop: '10px',
-                    paddingTop: '8px',
-                    borderTop: '1px dashed #444',
-                    fontSize: '0.85em',
-                    color: '#aaa',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px'
-                  }}
-                >
-                  <span style={{ color: parseFloat(p.stock_actual) <= parseFloat(p.stock_minimo) ? '#f87171' : '#4ade80' }}>
-                    Stock Actual: <strong>{p.stock_actual} {p.unidad_base}</strong>
-                  </span>
-                  <span>
-                    Stock Mínimo: <strong>{p.stock_minimo} {p.unidad_base}</strong>
-                  </span>
-                </div>
+                <strong>Acompañante:</strong> {historialPacienteModal.acompanante || 'No registrado'}{' '}
+                {historialPacienteModal.acompanante_dni ? `(DNI ${historialPacienteModal.acompanante_dni}, Tel: ${historialPacienteModal.acompanante_celular || 'S/D'})` : ''}
               </div>
-
-              {esGestorOperativo && (
-                <button
-                  onClick={() => handleEliminarProducto(p.id_producto, p.nombre_producto)}
-                  style={{
-                    marginTop: '12px',
-                    background: '#991b1b',
-                    color: '#fecaca',
-                    border: 'none',
-                    padding: '6px',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                    fontSize: '0.8em',
-                    fontWeight: 'bold'
-                  }}
-                >
-                  Eliminar Producto
-                </button>
-              )}
             </div>
-          ))
-        )}
-      </div>
 
-      {/* ===================================================================== */}
-      {/* HISTORIAL Y RESÚMENES DE CONSUMO / MERMA (DIARIO Y MENSUAL)           */}
-      {/* ===================================================================== */}
-      <h3 style={{ borderBottom: '1px solid #333', paddingBottom: '8px', color: '#fbbf24' }}>
-        Consumos y Mermas — Resumen Diario y Mensual e Historial:
-      </h3>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '15px', marginTop: '15px', marginBottom: '20px' }}>
-        <div style={{ background: '#1e1e1e', padding: '15px', borderRadius: '6px', border: '1px solid #f59e0b' }}>
-          <h4 style={{ marginTop: 0, color: '#fde68a' }}>Resumen por Día</h4>
-          {resumenConsumoDiario.length === 0 ? (
-            <p style={{ color: '#888', fontSize: '0.85em' }}>Sin movimientos diarios registrados.</p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
-              {resumenConsumoDiario.map((d) => (
-                <div key={d.fecha} style={{ background: '#2a2a2a', padding: '8px 12px', borderRadius: '4px', fontSize: '0.85em' }}>
-                  <strong>Día: {d.fecha}</strong> ({d.total_operaciones} op.) — Consumo: <strong>{d.total_consumo}</strong> | Merma: <strong style={{ color: '#f87171' }}>{d.total_merma}</strong>
+            <h3 style={{ fontSize: '0.95rem', marginBottom: '0.6rem' }}>Cronología de Eventos, Acompañantes y Dietas</h3>
+            {(historialPacienteModal.historial_pacientes || []).map((h) => (
+              <div key={h.id_historial} style={{ padding: '0.65rem', borderLeft: '3px solid var(--primary)', background: '#f8fafc', marginBottom: '0.5rem', borderRadius: '0 8px 8px 0', fontSize: '0.85rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  <span className="badge badge-blue">{h.tipo_evento}</span>
+                  <span>{new Date(h.fecha_registro).toLocaleString('es-AR')}</span>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div style={{ background: '#1e1e1e', padding: '15px', borderRadius: '6px', border: '1px solid #f59e0b' }}>
-          <h4 style={{ marginTop: 0, color: '#fde68a' }}>Resumen por Mes</h4>
-          {resumenConsumoMensual.length === 0 ? (
-            <p style={{ color: '#888', fontSize: '0.85em' }}>Sin movimientos mensuales registrados.</p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
-              {resumenConsumoMensual.map((m) => (
-                <div key={m.mes} style={{ background: '#2a2a2a', padding: '8px 12px', borderRadius: '4px', fontSize: '0.85em' }}>
-                  <strong>Mes: {m.mes}</strong> ({m.total_operaciones} op.) — Consumo: <strong>{m.total_consumo}</strong> | Merma: <strong style={{ color: '#f87171' }}>{m.total_merma}</strong>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div style={{ background: '#1e1e1e', padding: '15px', borderRadius: '6px', border: '1px solid #333', marginBottom: '35px', maxHeight: '240px', overflowY: 'auto' }}>
-        <h4 style={{ marginTop: 0, color: '#e5e7eb' }}>Historial Detallado de Consumo / Merma</h4>
-        {consumosHistorial.length === 0 ? (
-          <p style={{ color: '#888', fontSize: '0.85em' }}>No hay consumos ni mermas registradas.</p>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {consumosHistorial.map((c) => (
-              <div key={c.id_consumo} style={{ background: '#2a2a2a', padding: '8px 12px', borderRadius: '4px', fontSize: '0.85em' }}>
-                <strong>{c.Producto?.nombre_producto || `Producto #${c.id_producto}`}</strong> —{' '}
-                <strong style={{ color: '#fbbf24' }}>
-                  {c.cantidad_consumida} {c.unidad_consumo}
-                </strong>{' '}
-                | Motivo: <em>{c.motivo}</em> | Fecha: {new Date(c.fecha_consumo || c.createdAt).toLocaleString()}
+                <div style={{ marginTop: '0.3rem' }}>{h.descripcion}</div>
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* ===================================================================== */}
-      {/* COMPRAS Y AUDITORÍA (ADMINISTRADOR Y SUPERVISOR)                      */}
-      {/* ===================================================================== */}
-      {esGestorOperativo && (
-        <>
-          <h3 style={{ borderBottom: '1px solid #333', paddingBottom: '8px', color: '#60a5fa' }}>
-            Compras de Stock — Resumen Mensual e Historial:
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '15px', marginTop: '15px', marginBottom: '35px' }}>
-            <div style={{ background: '#1e1e1e', padding: '15px', borderRadius: '6px', border: '1px solid #3b82f6' }}>
-              <h4 style={{ marginTop: 0, color: '#93c5fd' }}>Resumen Mensual de Compras</h4>
-              {resumenComprasMensual.length === 0 ? (
-                <p style={{ color: '#888', fontSize: '0.85em' }}>Sin compras registradas aún.</p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '240px', overflowY: 'auto' }}>
-                  {resumenComprasMensual.map((rm) => (
-                    <div key={rm.mes} style={{ background: '#2a2a2a', padding: '10px 12px', borderRadius: '4px', fontSize: '0.85em' }}>
-                      <strong>Mes {rm.mes}</strong> — {rm.total_compras} ingreso(s)
-                      <ul style={{ margin: '6px 0 0', paddingLeft: '18px', color: '#cbd5e1' }}>
-                        {rm.items.map((it, idx) => (
-                          <li key={idx}>
-                            {it.nombre_producto}: <strong>{it.cantidad_total} {it.unidad_base}</strong> ({it.operaciones} op.)
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div style={{ background: '#1e1e1e', padding: '15px', borderRadius: '6px', border: '1px solid #333' }}>
-              <h4 style={{ marginTop: 0, color: '#e5e7eb' }}>Historial de Compras / Ingresos</h4>
-              {comprasHistorial.length === 0 ? (
-                <p style={{ color: '#888', fontSize: '0.85em' }}>Sin registros en el historial de compras.</p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '240px', overflowY: 'auto' }}>
-                  {comprasHistorial.map((comp) => (
-                    <div key={comp.id_compra} style={{ background: '#2a2a2a', padding: '8px 12px', borderRadius: '4px', fontSize: '0.85em' }}>
-                      <strong>{comp.Producto?.nombre_producto || `Producto #${comp.id_producto}`}</strong>:{' '}
-                      <strong style={{ color: '#4ade80' }}>
-                        +{comp.cantidad_ingresada} {comp.unidad_base}
-                      </strong>{' '}
-                      — {comp.observacion || 'Ingreso de stock'}
-                      <div style={{ color: '#9ca3af', fontSize: '0.8em' }}>
-                        Por: {comp.usuario ? `${comp.usuario.name} ${comp.usuario.surname} (${comp.usuario.rol})` : 'Sistema'} |{' '}
-                        {new Date(comp.fecha_compra || comp.createdAt).toLocaleString()}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <h3 style={{ borderBottom: '1px solid #333', paddingBottom: '8px', color: '#c084fc' }}>
-            Auditoría de Cambios (Administrador y Supervisor):
-          </h3>
-          <div style={{ background: '#1e1e1e', padding: '15px', borderRadius: '6px', border: '1px solid #a855f7', marginTop: '15px', maxHeight: '280px', overflowY: 'auto' }}>
-            {auditoriaLista.length === 0 ? (
-              <p style={{ color: '#888', fontSize: '0.85em' }}>Aún no hay eventos registrados en auditoría.</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {auditoriaLista.map((aud) => (
-                  <div key={aud.id_auditoria} style={{ background: '#2a2a2a', padding: '10px 12px', borderRadius: '4px', fontSize: '0.85em', borderLeft: '3px solid #a855f7' }}>
-                    <div>
-                      <span style={{ color: '#d8b4fe', fontWeight: 'bold' }}>[{aud.modulo}]</span>{' '}
-                      <strong>{aud.accion}</strong> — <span style={{ color: '#e5e7eb' }}>{aud.detalle}</span>
-                    </div>
-                    <div style={{ color: '#9ca3af', fontSize: '0.8em', marginTop: '3px' }}>
-                      Responsable: <strong>{aud.nombre_usuario}</strong> ({aud.rol_usuario}) |{' '}
-                      {new Date(aud.fecha_evento || aud.createdAt).toLocaleString()}
-                    </div>
-                  </div>
-                ))}
+      {/* MODAL CONTRASEÑA TEMPORAL ADMIN */}
+      {resetPassModal.abierto && (
+        <div className="modal-backdrop" onClick={() => setResetPassModal({ abierto: false, user: null, password_temporal: '' })}>
+          <div className="modal-box" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
+            <h2 className="card-title" style={{ marginBottom: '0.5rem' }}>
+              🔑 Asignar Contraseña Temporal
+            </h2>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+              Usuario: <strong>{resetPassModal.user?.name} {resetPassModal.user?.surname}</strong>. Al iniciar sesión con esta clave, el sistema le pedirá que defina una nueva.
+            </p>
+            <form onSubmit={handleResetearPasswordAdmin}>
+              <div className="form-group">
+                <label>Contraseña Temporal</label>
+                <input
+                  required
+                  placeholder="Ej. Temp2026"
+                  value={resetPassModal.password_temporal}
+                  onChange={(e) => setResetPassModal({ ...resetPassModal, password_temporal: e.target.value })}
+                />
               </div>
-            )}
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>Asignar Clave</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setResetPassModal({ abierto: false, user: null, password_temporal: '' })}>Cancelar</button>
+              </div>
+            </form>
           </div>
-        </>
+        </div>
+      )}
+
+      {/* MODAL CENTRO DE AYUDA F1 */}
+      {mostrarAyudaF1 && (
+        <div className="modal-backdrop" onClick={() => setMostrarAyudaF1(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="card-header">
+              <h2 className="card-title">❓ Centro de Ayuda Rápida (Rol: {usuarioActual.rol.toUpperCase()})</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setMostrarAyudaF1(false)}>Cerrar (Esc)</button>
+            </div>
+            <input
+              className="search-input"
+              style={{ marginBottom: '1rem' }}
+              placeholder="🔍 Buscar duda (FIFO, recetas, despacho, clave temporal, modo offline)..."
+              value={busquedaAyuda}
+              onChange={(e) => setBusquedaAyuda(e.target.value)}
+            />
+            {[
+              {
+                q: '¿Cómo funciona el sistema FIFO en productos industriales y naturales?',
+                a: 'Al ingresar mercadería industrial se registra lote y vencimiento; en productos naturales (frutas/verduras) el lote se autogenera y el vencimiento es opcional. Al cocinar o despachar un menú, el sistema descuenta primero el lote más próximo a vencer o el más antiguo.',
+              },
+              {
+                q: '¿Cómo arma un menú el Nutricionista y cómo lo despacha Cocina?',
+                a: 'El Nutricionista selecciona al paciente, turno e ingredientes en gramos/mililitros/unidades. El Cocinero recibe la receta, ve si alcanza el stock (con conversión automática g↔kg y ml↔L) y presiona "Confirmar y Despachar Menú" (registrando hora exacta) o "Alertar Faltante".',
+              },
+              {
+                q: '¿Qué pasa si se corta internet?',
+                a: 'El backend detecta la falta de conexión con Supabase y conmuta automáticamente a PostgreSQL Local, mostrándolo en la insignia superior.',
+              },
+              {
+                q: '¿Cómo edito mi perfil o recupero una contraseña olvidada?',
+                a: 'Cualquier usuario puede entrar a "Mi Cuenta" (arriba a la derecha) para editar su nombre, DNI, celular o contraseña. Si olvida su clave, el Administrador le asigna una clave temporal desde "Personal & Roles".',
+              },
+            ]
+              .filter(
+                (item) =>
+                  item.q.toLowerCase().includes(busquedaAyuda.toLowerCase()) ||
+                  item.a.toLowerCase().includes(busquedaAyuda.toLowerCase())
+              )
+              .map((item, idx) => (
+                <div key={idx} style={{ padding: '0.75rem', background: 'var(--bg-soft)', borderRadius: '10px', marginBottom: '0.6rem' }}>
+                  <strong>{item.q}</strong>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>{item.a}</p>
+                </div>
+              ))}
+          </div>
+        </div>
       )}
     </div>
   );
