@@ -1,53 +1,76 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/db');
 
-const Paciente = sequelize.define('Paciente', {
+// Modelo del censo de pacientes internados y los datos completos de su acompañante
+const paciente = sequelize.define('paciente', {
   id_paciente: {
     type: DataTypes.INTEGER,
     primaryKey: true,
-    autoIncrement: true
+    autoIncrement: true,
   },
   nombre: {
     type: DataTypes.STRING,
-    allowNull: false
+    allowNull: false,
   },
   apellido: {
     type: DataTypes.STRING,
-    allowNull: false
+    allowNull: false,
   },
   dni: {
     type: DataTypes.STRING,
+    allowNull: false,
+  },
+  celular: {
+    type: DataTypes.STRING,
     allowNull: true,
-    unique: true
   },
   patologia: {
     type: DataTypes.STRING,
     allowNull: false,
-    defaultValue: 'Ninguna / General'
   },
   observaciones: {
     type: DataTypes.TEXT,
-    allowNull: true
+    allowNull: true,
   },
   habitacion: {
     type: DataTypes.STRING,
-    allowNull: true
+    allowNull: false,
   },
   cama: {
     type: DataTypes.STRING,
-    allowNull: true
+    allowNull: false,
   },
   acompanante: {
     type: DataTypes.STRING,
-    allowNull: true
+    allowNull: true,
+  },
+  acompanante_dni: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  acompanante_celular: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  acompanante_parentesco: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  fecha_ingreso: {
+    type: DataTypes.DATE,
+    defaultValue: DataTypes.NOW,
+  },
+  fecha_alta: {
+    type: DataTypes.DATE,
+    allowNull: true,
   },
   activo: {
     type: DataTypes.BOOLEAN,
-    defaultValue: true
-  }
+    defaultValue: true,
+  },
 }, {
   tableName: 'pacientes',
-  timestamps: true
+  timestamps: true,
 });
 
-module.exports = Paciente;
+module.exports = paciente;

@@ -1,14 +1,30 @@
 const express = require('express');
 const router = express.Router();
-const usuarioController = require('../controllers/usuarioController');
 const { verificarToken, permitirRoles } = require('../middlewares/auth');
+const {
+  loginUsuario,
+  obtenerMiPerfil,
+  actualizarMiPerfil,
+  cambiarMiPassword,
+  obtenerUsuarios,
+  registrarUsuario,
+  editarUsuarioPorAdmin,
+  resetearPasswordTemporal,
+  eliminarUsuario,
+} = require('../controllers/usuarioController');
 
-router.post('/registro', verificarToken, usuarioController.registrarusuario);
-router.post('/login', usuarioController.loginusuario);
-router.get('/', verificarToken, usuarioController.obtenerusuarios);
-router.delete('/:id', verificarToken, usuarioController.eliminarusuario);
+router.post('/login', loginUsuario);
 
-// Ruta para restablecer contraseña (Solo Administrador)
-router.put('/:id/reset-password', verificarToken, permitirRoles('administrador'), usuarioController.resetearPassword);
+// Rutas de perfil propio para cualquier rol autenticado (estilo cuenta personal)
+router.get('/mi-perfil', verificarToken, obtenerMiPerfil);
+router.put('/mi-perfil', verificarToken, actualizarMiPerfil);
+router.put('/mi-password', verificarToken, cambiarMiPassword);
+
+// Rutas de administración de cuentas (solo administrador)
+router.get('/', verificarToken, permitirRoles('administrador'), obtenerUsuarios);
+router.post('/registro', verificarToken, permitirRoles('administrador'), registrarUsuario);
+router.put('/:id', verificarToken, permitirRoles('administrador'), editarUsuarioPorAdmin);
+router.put('/:id/reset-password', verificarToken, permitirRoles('administrador'), resetearPasswordTemporal);
+router.delete('/:id', verificarToken, permitirRoles('administrador'), eliminarUsuario);
 
 module.exports = router;

@@ -1,109 +1,397 @@
-/**
- * Controlador para la gestión de menús clínicos y dietas asignadas a pacientes.
- * Permite registrar nuevos menús, consultar el listado junto a los datos del paciente y eliminar registros.
- *
- * @module controllers/menuController
- */
+const sequelize = require('../config/db');
+const menu = require('../models/menu');
+const menuIngrediente = require('../models/menuIngrediente');
+const paciente = require('../models/paciente');
+const producto = require('../models/producto');
+const usuario = require('../models/usuario');
+const consumo = require('../models/consumo');
+const reporteFaltante = require('../models/reporteFaltante');
+const historialPaciente = require('../models/historialPaciente');
+const { convertirUnidades, descontarStockFIFO } = require('./productoController');
+const { registrarAuditoria } = require('./auditoriaController');
 
-const Menu = require('../models/menu');
-const Paciente = require('../models/paciente');
-
-/**
- * Registra un menú clínico y su descripción de dieta, asociándolo de forma opcional
- * a un paciente mediante `id_paciente`.
- *
- * @async
- * @function registrarMenu
- * @param {Object} req - Objeto de petición HTTP de Express.
- * @param {Object} req.body - Datos del menú a registrar.
- * @param {number|string|null} [req.body.id_paciente] - ID del paciente asociado (opcional; se guarda como `null` si no se envía).
- * @param {string} req.body.nombre_menu - Nombre o título del menú clínico.
- * @param {string} req.body.descripcion_dieta - Especificación o descripción de la dieta.
- * @param {Object} res - Objeto de respuesta HTTP de Express.
- * @returns {Promise<Object>} Respuesta JSON con el menú creado (HTTP 201) o error (HTTP 400 / 500).
- */
-exports.registrarMenu = async (req, res) => {
+// Lista los menús con sus ingredientes y evalúa en tiempo real si hay stock suficiente para despachar cada receta
+const obtenerMenus = async (req, res) => {
   try {
-    const { id_paciente, nombre_menu, descripcion_dieta } = req.body;
+    const { fecha, estado, id_paciente } = req.query;
+    const where = {};
+    if (fecha) where.fecha_menu = fecha;
+    if (estado && estado !== 'TODOS') where.estado = estado;
+    if (id_paciente) where.id_paciente = id_paciente;
 
-    // Validar que los campos obligatorios del menú estén presentes
-    if (!nombre_menu || !descripcion_dieta) {
-      return res.status(400).json({ mensaje: 'El nombre del menú y la descripción de la dieta son obligatorios.' });
-    }
-
-    // Guardar el menú en la base de datos; si no viene id_paciente, queda en null
-    const nuevoMenu = await Menu.create({
-      id_paciente: id_paciente || null,
-      nombre_menu,
-      descripcion_dieta
-    });
-
-    return res.status(201).json({
-      mensaje: '¡Menú clínico asignado con éxito!',
-      menu: nuevoMenu
-    });
-  } catch (error) {
-    console.error('Error al registrar menú:', error);
-    return res.status(500).json({ mensaje: 'Error interno del servidor al registrar el menú.' });
-  }
-};
-
-/**
- * Obtiene todos los menús registrados ordenados del más reciente al más antiguo,
- * incluyendo los datos clínicos y de ubicación del paciente asociado.
- *
- * @async
- * @function obtenerMenus
- * @param {Object} req - Objeto de petición HTTP de Express.
- * @param {Object} res - Objeto de respuesta HTTP de Express.
- * @returns {Promise<Object>} Respuesta JSON con el listado de menús (HTTP 200) o error (HTTP 500).
- */
-exports.obtenerMenus = async (req, res) => {
-  try {
-    // Consultar todos los menús incluyendo datos básicos del paciente relacionado
-    const menus = await Menu.findAll({
+    const lista = await menu.findAll({
+      where,
       include: [
-        { 
-          model: Paciente, 
-          attributes: ['nombre', 'apellido', 'habitacion', 'cama', 'patologia'] 
-        }
+        { model: paciente },
+        { model: usuario, as: 'nutricionista', attributes: ['id_usuario', 'name', 'surname', 'matricula'] },
+        { model: usuario, as: 'cocinero', attributes: ['id_usuario', 'name', 'surname'] },
+        {
+          model: menuIngrediente,
+          as: 'ingredientes',
+          include: [{ model: producto }],
+        },
       ],
-      order: [['createdAt', 'DESC']]
+      order: [
+        ['fecha_menu', 'DESC'],
+        ['id_menu', 'DESC'],
+      ],
     });
-    return res.status(200).json(menus);
+
+    // Enriquece cada menú verificando disponibilidad de cada ingrediente con conversión automática
+    const menusConDisponibilidad = lista.map((m) => {
+      const json = m.toJSON();
+      const faltantes = [];
+
+      json.ingredientes = (json.ingredientes || []).map((ing) => {
+        const prod = ing.producto;
+        if (!prod) return { ...ing, disponible: false, motivo_falta: 'Producto eliminado' };
+
+        const conv = convertirUnidades(ing.cantidad_ingrediente, ing.unidad_medida, prod.unidad_base);
+        const requeridoBase = conv.ok ? Number(conv.valor.toFixed(4)) : Number(ing.cantidad_ingrediente);
+        const stockActual = Number(prod.stock_actual);
+        const alcanza = conv.ok && stockActual >= requeridoBase;
+
+        if (!alcanza) {
+          const faltanteCantidad = conv.ok ? Number(Math.max(0, requeridoBase - stockActual).toFixed(4)) : ing.cantidad_ingrediente;
+          faltantes.push({
+            id_producto: prod.id_producto,
+            nombre_producto: prod.nombre_producto,
+            requerido: `${ing.cantidad_ingrediente} ${ing.unidad_medida}`,
+            disponible: `${stockActual} ${prod.unidad_base}`,
+            faltante: `${faltanteCantidad} ${prod.unidad_base}`,
+          });
+        }
+
+        return {
+          ...ing,
+          requerido_en_base: requeridoBase,
+          unidad_base_producto: prod.unidad_base,
+          stock_actual_producto: stockActual,
+          alcanza,
+        };
+      });
+
+      json.listo_para_despachar = faltantes.length === 0;
+      json.faltantes = faltantes;
+      return json;
+    });
+
+    res.json(menusConDisponibilidad);
   } catch (error) {
     console.error('Error al obtener menús:', error);
-    return res.status(500).json({ mensaje: 'Error interno del servidor.' });
+    res.status(500).json({ mensaje: 'Error al consultar las prescripciones de menús.' });
   }
 };
 
-/**
- * Elimina un menú existente según el `id` recibido en los parámetros de la ruta.
- *
- * @async
- * @function eliminarMenu
- * @param {Object} req - Objeto de petición HTTP de Express.
- * @param {Object} req.params - Parámetros de ruta.
- * @param {number|string} req.params.id - Identificador del menú a eliminar.
- * @param {Object} res - Objeto de respuesta HTTP de Express.
- * @returns {Promise<Object>} Respuesta JSON confirmando la eliminación (HTTP 200) o error (HTTP 404 / 500).
- */
-exports.eliminarMenu = async (req, res) => {
+// Nutricionista crea un menú con su receta e ingredientes exactos para un paciente
+const crearMenuConReceta = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const {
+      id_paciente,
+      fecha_menu,
+      turno_comida = 'ALMUERZO',
+      nombre_menu,
+      descripcion_dieta,
+      ingredientes = [],
+    } = req.body;
+
+    if (!id_paciente || !nombre_menu) {
+      await t.rollback();
+      return res.status(400).json({ mensaje: 'Debes seleccionar un paciente y escribir el nombre del menú.' });
+    }
+
+    if (!Array.isArray(ingredientes) || ingredientes.length === 0) {
+      await t.rollback();
+      return res.status(400).json({
+        mensaje: 'Debes agregar al menos un ingrediente con su cantidad y unidad a la receta del menú.',
+      });
+    }
+
+    const pac = await paciente.findByPk(id_paciente, { transaction: t });
+    if (!pac) {
+      await t.rollback();
+      return res.status(404).json({ mensaje: 'El paciente seleccionado no existe.' });
+    }
+
+    const nuevoMenu = await menu.create(
+      {
+        id_paciente,
+        id_nutricionista: req.usuario.id_usuario,
+        fecha_menu: fecha_menu || new Date().toISOString().slice(0, 10),
+        turno_comida,
+        nombre_menu: nombre_menu.trim(),
+        descripcion_dieta: descripcion_dieta || '',
+        estado: 'PENDIENTE',
+      },
+      { transaction: t }
+    );
+
+    const resumenIngredientesTexto = [];
+    for (const item of ingredientes) {
+      const prod = await producto.findByPk(item.id_producto, { transaction: t });
+      if (!prod) {
+        await t.rollback();
+        return res.status(404).json({ mensaje: `Producto ID ${item.id_producto} no encontrado.` });
+      }
+      const conv = convertirUnidades(item.cantidad_ingrediente, item.unidad_medida, prod.unidad_base);
+      if (!conv.ok) {
+        await t.rollback();
+        return res.status(400).json({ mensaje: `${prod.nombre_producto}: ${conv.mensaje}` });
+      }
+
+      await menuIngrediente.create(
+        {
+          id_menu: nuevoMenu.id_menu,
+          id_producto: prod.id_producto,
+          cantidad_ingrediente: Number(item.cantidad_ingrediente),
+          unidad_medida: item.unidad_medida,
+          preparacion_nota: item.preparacion_nota || null,
+        },
+        { transaction: t }
+      );
+      resumenIngredientesTexto.push(`${item.cantidad_ingrediente} ${item.unidad_medida} de ${prod.nombre_producto}`);
+    }
+
+    // Registra en el historial médico del paciente
+    await historialPaciente.create(
+      {
+        id_paciente: pac.id_paciente,
+        id_usuario: req.usuario.id_usuario,
+        tipo_evento: 'MENU_ASIGNADO',
+        descripcion: `Nutrición asignó ${turno_comida}: "${nombre_menu}" (${resumenIngredientesTexto.join(', ')}).`,
+        datos_snapshot: { id_menu: nuevoMenu.id_menu, turno_comida, nombre_menu, ingredientes },
+      },
+      { transaction: t }
+    );
+
+    await t.commit();
+
+    await registrarAuditoria({
+      req,
+      categoria: 'COCINA_MENUS',
+      accion: 'CREAR_MENU_RECETA',
+      modulo: 'NUTRICION',
+      detalle: `Prescribió ${turno_comida} "${nombre_menu}" para ${pac.nombre} ${pac.apellido} (Hab. ${pac.habitacion}) con ${ingredientes.length} ingrediente(s).`,
+    });
+
+    res.status(201).json({
+      mensaje: `Menú "${nombre_menu}" asignado correctamente a ${pac.nombre} ${pac.apellido}.`,
+      menu: nuevoMenu,
+    });
+  } catch (error) {
+    await t.rollback();
+    console.error('Error al crear menú con receta:', error);
+    res.status(500).json({ mensaje: 'Error al guardar el menú y su receta.' });
+  }
+};
+
+// Cocinero confirma el despacho del menú: valida stock, descuenta FIFO, guarda hora exacta y actualiza historial
+const despacharMenu = async (req, res) => {
+  const t = await sequelize.transaction();
   try {
     const { id } = req.params;
+    const { observacion_cocina } = req.body;
 
-    // Buscar el menú por clave primaria antes de intentar eliminarlo
-    const menu = await Menu.findByPk(id);
+    const menuObj = await menu.findByPk(id, {
+      include: [
+        { model: paciente },
+        { model: menuIngrediente, as: 'ingredientes', include: [{ model: producto }] },
+      ],
+      transaction: t,
+    });
 
-    if (!menu) {
+    if (!menuObj) {
+      await t.rollback();
       return res.status(404).json({ mensaje: 'Menú no encontrado.' });
     }
 
-    // Eliminar el registro de la base de datos
-    await menu.destroy();
-    return res.status(200).json({ mensaje: '¡Menú eliminado con éxito!' });
+    if (menuObj.estado === 'DESPACHADO') {
+      await t.rollback();
+      return res.status(400).json({ mensaje: 'Este menú ya fue despachado anteriormente.' });
+    }
+
+    // 1. Verifica disponibilidad completa antes de descontar nada
+    const faltantes = [];
+    for (const ing of menuObj.ingredientes) {
+      const prod = ing.producto;
+      const conv = convertirUnidades(ing.cantidad_ingrediente, ing.unidad_medida, prod.unidad_base);
+      const reqBase = conv.ok ? Number(conv.valor.toFixed(4)) : Number(ing.cantidad_ingrediente);
+      if (!conv.ok || Number(prod.stock_actual) < reqBase) {
+        faltantes.push(
+          `${prod.nombre_producto} (necesita ${ing.cantidad_ingrediente} ${ing.unidad_medida}, hay ${prod.stock_actual} ${prod.unidad_base})`
+        );
+      }
+    }
+
+    if (faltantes.length > 0) {
+      await t.rollback();
+      return res.status(400).json({
+        mensaje: `No se puede despachar el menú por falta de stock: ${faltantes.join('; ')}.`,
+        faltantes,
+      });
+    }
+
+    // 2. Descuenta ingrediente por ingrediente aplicando FIFO y registrando consumos
+    const resumenDescuentos = [];
+    for (const ing of menuObj.ingredientes) {
+      const resFifo = await descontarStockFIFO({
+        id_producto: ing.id_producto,
+        cantidadSolicitada: ing.cantidad_ingrediente,
+        unidadSolicitada: ing.unidad_medida,
+        transaction: t,
+      });
+
+      await consumo.create(
+        {
+          id_producto: ing.id_producto,
+          id_usuario: req.usuario.id_usuario,
+          id_menu: menuObj.id_menu,
+          cantidad_consumida: resFifo.cantidadDescontadaBase,
+          unidad_consumo: resFifo.producto.unidad_base,
+          detalle_lotes_fifo: resFifo.detalleLotes,
+          motivo: `Despacho Menú #${menuObj.id_menu} (${menuObj.turno_comida}) - ${menuObj.paciente ? `${menuObj.paciente.nombre} ${menuObj.paciente.apellido}` : 'General'}`,
+        },
+        { transaction: t }
+      );
+
+      resumenDescuentos.push(`${resFifo.producto.nombre_producto}: -${resFifo.cantidadDescontadaBase} ${resFifo.producto.unidad_base} [${resFifo.detalleLotes}]`);
+    }
+
+    // 3. Marca el menú como DESPACHADO con hora exacta
+    const ahora = new Date();
+    menuObj.estado = 'DESPACHADO';
+    menuObj.hora_despacho = ahora;
+    menuObj.id_cocinero_despacho = req.usuario.id_usuario;
+    menuObj.observacion_cocina = observacion_cocina || null;
+    await menuObj.save({ transaction: t });
+
+    if (menuObj.paciente) {
+      const horaLegible = ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+      await historialPaciente.create(
+        {
+          id_paciente: menuObj.paciente.id_paciente,
+          id_usuario: req.usuario.id_usuario,
+          tipo_evento: 'MENU_DESPACHADO',
+          descripcion: `Cocina despachó ${menuObj.turno_comida} "${menuObj.nombre_menu}" a las ${horaLegible} hs.`,
+          datos_snapshot: { id_menu: menuObj.id_menu, hora_despacho: ahora, descuentos: resumenDescuentos },
+        },
+        { transaction: t }
+      );
+    }
+
+    await t.commit();
+
+    await registrarAuditoria({
+      req,
+      categoria: 'COCINA_MENUS',
+      accion: 'DESPACHAR_MENU_FIFO',
+      modulo: 'COCINA',
+      detalle: `Despachó menú "${menuObj.nombre_menu}" (${menuObj.turno_comida}) para ${menuObj.paciente ? `${menuObj.paciente.nombre} ${menuObj.paciente.apellido}` : 'Paciente'}. Descuento FIFO: ${resumenDescuentos.join(' // ')}`,
+    });
+
+    res.json({
+      mensaje: `Menú "${menuObj.nombre_menu}" despachado y stock descontado por FIFO.`,
+      menu: menuObj,
+    });
+  } catch (error) {
+    await t.rollback();
+    console.error('Error al despachar menú:', error);
+    res.status(400).json({ mensaje: error.message || 'Error al despachar el menú.' });
+  }
+};
+
+// Genera automáticamente reportes de faltantes para Supervisor/Admin cuando a un menú le faltan insumos
+const reportarFaltantesDeMenu = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const menuObj = await menu.findByPk(id, {
+      include: [
+        { model: paciente },
+        { model: menuIngrediente, as: 'ingredientes', include: [{ model: producto }] },
+      ],
+    });
+
+    if (!menuObj) {
+      return res.status(404).json({ mensaje: 'Menú no encontrado.' });
+    }
+
+    const creados = [];
+    for (const ing of menuObj.ingredientes) {
+      const prod = ing.producto;
+      const conv = convertirUnidades(ing.cantidad_ingrediente, ing.unidad_medida, prod.unidad_base);
+      const reqBase = conv.ok ? Number(conv.valor.toFixed(4)) : Number(ing.cantidad_ingrediente);
+      if (!conv.ok || Number(prod.stock_actual) < reqBase) {
+        const faltante = conv.ok ? Number((reqBase - Number(prod.stock_actual)).toFixed(4)) : ing.cantidad_ingrediente;
+        const rep = await reporteFaltante.create({
+          id_usuario: req.usuario.id_usuario,
+          producto_solicitud: prod.nombre_producto,
+          producto_solicitado: prod.nombre_producto,
+          cantidad_necesaria: `${faltante} ${prod.unidad_base}`,
+          urgencia: 'ALTA',
+          observacion: `Faltante urgente para preparar ${menuObj.turno_comida} "${menuObj.nombre_menu}" del paciente ${menuObj.paciente ? `${menuObj.paciente.nombre} ${menuObj.paciente.apellido} (Hab. ${menuObj.paciente.habitacion})` : ''}`,
+          resuelto: false,
+        });
+        creados.push(rep);
+      }
+    }
+
+    if (creados.length === 0) {
+      return res.status(400).json({ mensaje: 'Todos los ingredientes de este menú tienen stock disponible.' });
+    }
+
+    await registrarAuditoria({
+      req,
+      categoria: 'REPORTES',
+      accion: 'ALERTA_FALTANTE_MENU',
+      modulo: 'COCINA',
+      detalle: `Envió alerta urgente por ${creados.length} insumo(s) faltante(s) para el menú "${menuObj.nombre_menu}".`,
+    });
+
+    res.status(201).json({
+      mensaje: `Alerta enviada al Supervisor y Administrador (${creados.length} insumo(s) reportados).`,
+      reportes: creados,
+    });
+  } catch (error) {
+    console.error('Error al reportar faltantes del menú:', error);
+    res.status(500).json({ mensaje: 'Error al generar el alerta de faltantes.' });
+  }
+};
+
+// Elimina un menú pendiente (Nutricionista / Supervisor / Admin)
+const eliminarMenu = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const menuObj = await menu.findByPk(id);
+    if (!menuObj) {
+      return res.status(404).json({ mensaje: 'Menú no encontrado.' });
+    }
+    if (menuObj.estado === 'DESPACHADO') {
+      return res.status(400).json({ mensaje: 'No se puede eliminar un menú que ya fue despachado.' });
+    }
+
+    const nombre = menuObj.nombre_menu;
+    await menuObj.destroy();
+
+    await registrarAuditoria({
+      req,
+      categoria: 'COCINA_MENUS',
+      accion: 'ELIMINAR_MENU',
+      modulo: 'NUTRICION',
+      detalle: `Eliminó el menú pendiente "${nombre}" (ID ${id}).`,
+    });
+
+    res.json({ mensaje: `Menú "${nombre}" eliminado correctamente.` });
   } catch (error) {
     console.error('Error al eliminar menú:', error);
-    return res.status(500).json({ mensaje: 'Error interno del servidor.' });
+    res.status(500).json({ mensaje: 'Error al eliminar el menú.' });
   }
+};
+
+module.exports = {
+  obtenerMenus,
+  crearMenuConReceta,
+  despacharMenu,
+  reportarFaltantesDeMenu,
+  eliminarMenu,
 };

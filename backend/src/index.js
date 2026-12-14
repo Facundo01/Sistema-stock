@@ -1,43 +1,61 @@
-// ==========================================
-// ARCHIVO PRINCIPAL DEL BACKEND (index.js)
-// ==========================================
+// ARCHIVO PRINCIPAL DEL BACKEND 
+// Importa Express, el framework para crear el servidor web y las rutas HTTP.
+const express = require('express');
 
-// Importación de Frameworks y Librerías de terceros
-const express = require('express'); // Framework minimalista para Node.js que gestiona rutas y servidor HTTP
-const cors = require('cors'); // Middleware para permitir peticiones entre Frontend (puerto 5173) y Backend (puerto 3000)
-require('dotenv').config(); // Carga las variables de entorno del archivo .env a process.env
+// Importa CORS, un middleware que permite que el frontend (otro puerto/dominio) 
+// haga peticiones a este backend.
+const cors = require('cors');
 
-// Importación de la conexión a la Base de Datos (Sequelize)
-const sequelize = require('./config/db'); // Instancia de Sequelize conectada a PostgreSQL
+// Carga las variables del archivo oculto '.env' hacia 'process.env'
+require('dotenv').config();
 
-// Importación de los Modelos de la Aplicación
-const usuario = require('./models/usuario'); // Modelo de Usuarios (Administrador, Nutricionista, Cocinero)
-require('./models/producto'); // Modelo de productos/insumos de la cocina
-require('./models/lote'); // Modelo de lotes y fechas de vencimiento
-require('./models/consumo'); // Modelo de salidas y consumos de stock
-require('./models/sector'); // Modelo de sectores u áreas del hospital
-require('./models/menu'); // Modelo de menús nutricionales
-require('./models/menuIngrediente'); // Relación entre menús e ingredientes
-require('./models/planillaRacion'); // Modelo de planillas generales de raciones
-require('./models/planillaSector'); // Modelo de distribución por sector
-require('./models/detallePlanillaMenu'); // Modelo de detalles de menús en planillas
+// Importa la conexión híbrida a PostgreSQL (Supabase Nube con respaldo automático Local)
+const sequelize = require('./config/db');
+const { conectarBaseDeDatos, obtenerModoBD } = require('./config/db');
 
-// Librería de cifrado para contraseñas
+// Importación de modelos para asegurar su registro en Sequelize antes de sincronizar
+const usuario = require('./models/usuario');
+
+// Ejecuta el código de cada archivo de modelo para que Sequelize los registre 
+// en memoria y conozca sus tablas y relaciones antes de sincronizar:
+require('./models/producto');
+require('./models/compra');
+require('./models/auditoria');
+require('./models/lote');
+require('./models/consumo');
+require('./models/sector');
+require('./models/menu');
+require('./models/menuIngrediente');
+require('./models/planillaRacion');
+require('./models/planillaSector');
+require('./models/detallePlanillaMenu');
+require('./models/paciente');
+require('./models/historialPaciente');
+require('./models/reporteFaltante');
+
 const bcrypt = require('bcryptjs');
 
-// Inicialización de Express y puerto
-const app = express(); 
+const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Configuración de Middlewares globales
-app.use(cors()); // Habilita peticiones desde otros orígenes
-app.use(express.json()); // Transforma el cuerpo de las peticiones HTTP (req.body) a formato JSON
+app.use(cors());
+app.use(express.json());
 
-// ==========================================
-// REGISTRO DE RUTAS (Endpoints de la API REST)
-// ==========================================
+// Endpoint informativo para verificar en tiempo real si el servidor corre en NUBE o LOCAL
+app.get('/api/sistema/estado', (req, res) => {
+  res.json({
+    estado: 'activo',
+    modo_bd: obtenerModoBD(),
+    mensaje: obtenerModoBD() === 'NUBE'
+      ? 'Conectado a Supabase (Nube)'
+      : 'Conectado a PostgreSQL Local (Modo sin internet)',
+  });
+});
+
+// Registro de rutas REST (manteniendo la estructura de carpetas original)
 app.use('/api/usuarios', require('./routes/usuarioRoutes'));
 app.use('/api/productos', require('./routes/productoRoutes'));
+app.use('/api/auditoria', require('./routes/auditoriaRoutes'));
 app.use('/api/lotes', require('./routes/loteRoutes'));
 app.use('/api/consumos', require('./routes/consumoRoutes'));
 app.use('/api/sectores', require('./routes/sectorRoutes'));
@@ -49,77 +67,90 @@ app.use('/api/detalle-planilla-menu', require('./routes/detallePlanillaMenuRoute
 app.use('/api/pacientes', require('./routes/pacienteRoutes'));
 app.use('/api/reportes', require('./routes/reporteFaltanteRoutes'));
 
-// ==========================================
-// FUNCIÓN DE SIEMBRA AUTOMÁTICA DE USUARIOS (DATA SEEDING)
-// ==========================================
-// Garantiza la existencia de usuarios de prueba para cada rol al iniciar la aplicación
+// Siembra inicial de usuarios de prueba si no existen en la base activa (Nube o Local)
 const crearusuariosPorDefecto = async () => {
   try {
     const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash('123', salt); // Contraseña por defecto: 123
+    const passwordHash = await bcrypt.hash('123', salt);
 
-    // 1. Crear Administrador por defecto si no existe
     const adminExistente = await usuario.findOne({ where: { email: 'admin@hospital.com' } });
     if (!adminExistente) {
       await usuario.create({
         name: 'Administrador',
         surname: 'General',
+        dni: '10000001',
+        celular: '3873000001',
         email: 'admin@hospital.com',
         password: passwordHash,
         rol: 'administrador',
-        activo: true
+        activo: true,
       });
-      console.log('👑 [SEED] Admin creado: admin@hospital.com / 123');
+      console.log('[SEED] Admin creado: admin@hospital.com / 123');
     }
 
-    // 2. Crear Nutricionista por defecto si no existe
+    const supervisorExistente = await usuario.findOne({ where: { email: 'supervisor@hospital.com' } });
+    if (!supervisorExistente) {
+      await usuario.create({
+        name: 'Laura',
+        surname: 'Méndez',
+        dni: '10000002',
+        celular: '3873000002',
+        email: 'supervisor@hospital.com',
+        password: passwordHash,
+        rol: 'supervisor',
+        activo: true,
+      });
+      console.log('[SEED] Supervisor creado: supervisor@hospital.com / 123');
+    }
+
     const nutricionistaExistente = await usuario.findOne({ where: { email: 'nutricionista@hospital.com' } });
     if (!nutricionistaExistente) {
       await usuario.create({
         name: 'Ana',
         surname: 'Gómez',
+        dni: '10000003',
+        celular: '3873000003',
+        matricula: 'MP-4521',
         email: 'nutricionista@hospital.com',
         password: passwordHash,
         rol: 'nutricionista',
-        activo: true
+        activo: true,
       });
-      console.log('🥗 [SEED] Nutricionista creado: nutricionista@hospital.com / 123');
+      console.log('[SEED] Nutricionista creado: nutricionista@hospital.com / 123');
     }
 
-    // 3. Crear Cocinero por defecto si no existe
     const cocineroExistente = await usuario.findOne({ where: { email: 'cocinero@hospital.com' } });
     if (!cocineroExistente) {
       await usuario.create({
         name: 'Carlos',
         surname: 'Pérez',
+        dni: '10000004',
+        celular: '3873000004',
         email: 'cocinero@hospital.com',
         password: passwordHash,
         rol: 'cocinero',
-        activo: true
+        activo: true,
       });
-      console.log('🍳 [SEED] Cocinero creado: cocinero@hospital.com / 123');
+      console.log('[SEED] Cocinero creado: cocinero@hospital.com / 123');
     }
-
   } catch (error) {
-    console.error('❌ Error al intentar crear usuarios por defecto:', error);
+    console.error('Error al intentar crear usuarios por defecto:', error);
   }
 };
 
-// ==========================================
-// SINCRONIZACIÓN DE LA BD Y ARRANQUE DEL SERVIDOR
-// ==========================================
-sequelize.sync({ alter: true }) // Sincroniza los modelos con PostgreSQL y actualiza la estructura si hay cambios
-  .then(async () => {
-    console.log('Base de datos conectada y sincronizada correctamente.');
-
-    // Ejecuta la siembra automática de usuarios
+// Conexión híbrida, sincronización de modelos con PostgreSQL y arranque del servidor
+const iniciarServidor = async () => {
+  try {
+    const { mode } = await conectarBaseDeDatos();
+    await sequelize.sync({ alter: true });
+    console.log(`Base de datos (${mode}) conectada y sincronizada correctamente.`);
     await crearusuariosPorDefecto();
-
-    // Arranca el servidor HTTP
     app.listen(PORT, () => {
-      console.log(`Servidor corriendo en el puerto ${PORT}`);
+      console.log(`Servidor corriendo en el puerto ${PORT} [Modo BD: ${mode}]`);
     });
-  })
-  .catch(err => {
-    console.error('No se pudo conectar a la base de datos:', err);
-  });
+  } catch (err) {
+    console.error('No se pudo conectar a ninguna base de datos (ni Nube ni Local):', err);
+  }
+};
+
+iniciarServidor();
