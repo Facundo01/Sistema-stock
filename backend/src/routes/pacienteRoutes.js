@@ -1,11 +1,18 @@
 const express = require('express');
 const router = express.Router();
-const pacienteController = require('../controllers/pacienteController');
 const { verificarToken, permitirRoles } = require('../middlewares/auth');
+const {
+  obtenerPacientes,
+  crearPaciente,
+  actualizarPaciente,
+  darAltaPaciente,
+  obtenerHistorialMedicoPaciente,
+} = require('../controllers/pacienteController');
 
-// Rutas protegidas para la gestión de pacientes (Administrador y Nutricionista pueden verlos o gestionarlos)
-router.post('/', verificarToken, permitirRoles('administrador'), pacienteController.registrarPaciente);
-router.get('/', verificarToken, pacienteController.obtenerPacientes);
-router.delete('/:id', verificarToken, permitirRoles('administrador'), pacienteController.eliminarPaciente);
+router.get('/', verificarToken, obtenerPacientes);
+router.get('/:id/historial', verificarToken, obtenerHistorialMedicoPaciente);
+router.post('/', verificarToken, permitirRoles('administrador', 'supervisor'), crearPaciente);
+router.put('/:id', verificarToken, permitirRoles('administrador', 'supervisor'), actualizarPaciente);
+router.delete('/:id', verificarToken, permitirRoles('administrador', 'supervisor'), darAltaPaciente);
 
 module.exports = router;
