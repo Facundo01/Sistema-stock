@@ -14,11 +14,14 @@ const { registrarAuditoria } = require('./auditoriaController');
 const obtenerMenus = async (req, res) => {
   try {
     const { fecha, estado, id_paciente } = req.query;
+
+    // Construir filtros dinámicos según los parámetros de consulta enviados
     const where = {};
     if (fecha) where.fecha_menu = fecha;
     if (estado && estado !== 'TODOS') where.estado = estado;
     if (id_paciente) where.id_paciente = id_paciente;
 
+    // Consultar menús junto a paciente, nutricionista, cocinero y detalle de ingredientes con su producto
     const lista = await menu.findAll({
       where,
       include: [
@@ -46,11 +49,13 @@ const obtenerMenus = async (req, res) => {
         const prod = ing.producto;
         if (!prod) return { ...ing, disponible: false, motivo_falta: 'Producto eliminado' };
 
+        // Convertir la cantidad requerida a la unidad base del producto para comparar stock real
         const conv = convertirUnidades(ing.cantidad_ingrediente, ing.unidad_medida, prod.unidad_base);
         const requeridoBase = conv.ok ? Number(conv.valor.toFixed(4)) : Number(ing.cantidad_ingrediente);
         const stockActual = Number(prod.stock_actual);
         const alcanza = conv.ok && stockActual >= requeridoBase;
 
+        // Registrar detalle del faltante si el stock actual no cubre lo requerido
         if (!alcanza) {
           const faltanteCantidad = conv.ok ? Number(Math.max(0, requeridoBase - stockActual).toFixed(4)) : ing.cantidad_ingrediente;
           faltantes.push({
@@ -85,6 +90,7 @@ const obtenerMenus = async (req, res) => {
 
 // Nutricionista crea un menú con su receta e ingredientes exactos para un paciente
 const crearMenuConReceta = async (req, res) => {
+  // Usar transacción para crear menú, ingredientes e historial médico de forma consistente
   const t = await sequelize.transaction();
   try {
     const {
@@ -96,11 +102,13 @@ const crearMenuConReceta = async (req, res) => {
       ingredientes = [],
     } = req.body;
 
+    // Validar paciente y nombre del menú
     if (!id_paciente || !nombre_menu) {
       await t.rollback();
       return res.status(400).json({ mensaje: 'Debes seleccionar un paciente y escribir el nombre del menú.' });
     }
 
+    // Exigir al menos un ingrediente en la receta
     if (!Array.isArray(ingredientes) || ingredientes.length === 0) {
       await t.rollback();
       return res.status(400).json({
@@ -108,12 +116,14 @@ const crearMenuConReceta = async (req, res) => {
       });
     }
 
+    // Verificar que el paciente exista
     const pac = await paciente.findByPk(id_paciente, { transaction: t });
     if (!pac) {
       await t.rollback();
       return res.status(404).json({ mensaje: 'El paciente seleccionado no existe.' });
     }
 
+    // Crear cabecera del menú en estado PENDIENTE
     const nuevoMenu = await menu.create(
       {
         id_paciente,
@@ -127,6 +137,7 @@ const crearMenuConReceta = async (req, res) => {
       { transaction: t }
     );
 
+    // Validar cada ingrediente, verificar conversión de unidades y guardar su relación con el menú
     const resumenIngredientesTexto = [];
     for (const item of ingredientes) {
       const prod = await producto.findByPk(item.id_producto, { transaction: t });
@@ -167,6 +178,7 @@ const crearMenuConReceta = async (req, res) => {
 
     await t.commit();
 
+    // Registrar creación en la auditoría general
     await registrarAuditoria({
       req,
       categoria: 'COCINA_MENUS',
@@ -188,11 +200,13 @@ const crearMenuConReceta = async (req, res) => {
 
 // Cocinero confirma el despacho del menú: valida stock, descuenta FIFO, guarda hora exacta y actualiza historial
 const despacharMenu = async (req, res) => {
+  // Abrir transacción para garantizar stock consistente, consumos FIFO y actualización de estado
   const t = await sequelize.transaction();
   try {
     const { id } = req.params;
     const { observacion_cocina } = req.body;
 
+    // Buscar el menú con su paciente e ingredientes vinculados
     const menuObj = await menu.findByPk(id, {
       include: [
         { model: paciente },
@@ -206,6 +220,7 @@ const despacharMenu = async (req, res) => {
       return res.status(404).json({ mensaje: 'Menú no encontrado.' });
     }
 
+    // Evitar despachar dos veces un mismo menú
     if (menuObj.estado === 'DESPACHADO') {
       await t.rollback();
       return res.status(400).json({ mensaje: 'Este menú ya fue despachado anteriormente.' });
@@ -242,6 +257,7 @@ const despacharMenu = async (req, res) => {
         transaction: t,
       });
 
+      // Registrar el consumo asociado al menú despachado
       await consumo.create(
         {
           id_producto: ing.id_producto,
@@ -266,6 +282,7 @@ const despacharMenu = async (req, res) => {
     menuObj.observacion_cocina = observacion_cocina || null;
     await menuObj.save({ transaction: t });
 
+    // Asentar el despacho en el historial del paciente si tiene uno asignado
     if (menuObj.paciente) {
       const horaLegible = ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
       await historialPaciente.create(
@@ -282,6 +299,7 @@ const despacharMenu = async (req, res) => {
 
     await t.commit();
 
+    // Auditar el despacho y el detalle de lotes descontados
     await registrarAuditoria({
       req,
       categoria: 'COCINA_MENUS',
@@ -305,6 +323,8 @@ const despacharMenu = async (req, res) => {
 const reportarFaltantesDeMenu = async (req, res) => {
   try {
     const { id } = req.params;
+
+    // Buscar el menú con sus ingredientes y datos del paciente
     const menuObj = await menu.findByPk(id, {
       include: [
         { model: paciente },
@@ -316,6 +336,7 @@ const reportarFaltantesDeMenu = async (req, res) => {
       return res.status(404).json({ mensaje: 'Menú no encontrado.' });
     }
 
+    // Recorrer ingredientes y crear un reporte urgente por cada producto con stock insuficiente
     const creados = [];
     for (const ing of menuObj.ingredientes) {
       const prod = ing.producto;
@@ -340,6 +361,7 @@ const reportarFaltantesDeMenu = async (req, res) => {
       return res.status(400).json({ mensaje: 'Todos los ingredientes de este menú tienen stock disponible.' });
     }
 
+    // Registrar alerta de faltantes en auditoría
     await registrarAuditoria({
       req,
       categoria: 'REPORTES',
@@ -366,6 +388,8 @@ const eliminarMenu = async (req, res) => {
     if (!menuObj) {
       return res.status(404).json({ mensaje: 'Menú no encontrado.' });
     }
+
+    // Impedir borrar menús ya despachados para conservar trazabilidad de stock e historial
     if (menuObj.estado === 'DESPACHADO') {
       return res.status(400).json({ mensaje: 'No se puede eliminar un menú que ya fue despachado.' });
     }
@@ -373,6 +397,7 @@ const eliminarMenu = async (req, res) => {
     const nombre = menuObj.nombre_menu;
     await menuObj.destroy();
 
+    // Auditar la eliminación del menú pendiente
     await registrarAuditoria({
       req,
       categoria: 'COCINA_MENUS',

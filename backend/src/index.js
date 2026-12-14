@@ -1,8 +1,8 @@
-// ARCHIVO PRINCIPAL DEL BACKEND 
+// ARCHIVO PRINCIPAL DEL BACKEND
 // Importa Express, el framework para crear el servidor web y las rutas HTTP.
 const express = require('express');
 
-// Importa CORS, un middleware que permite que el frontend (otro puerto/dominio) 
+// Importa CORS, un middleware que permite que el frontend (otro puerto/dominio)
 // haga peticiones a este backend.
 const cors = require('cors');
 
@@ -13,10 +13,10 @@ require('dotenv').config();
 const sequelize = require('./config/db');
 const { conectarBaseDeDatos, obtenerModoBD } = require('./config/db');
 
-// Importación de modelos para asegurar su registro en Sequelize antes de sincronizar
+// Importación del modelo de usuario para la siembra inicial y registro en Sequelize
 const usuario = require('./models/usuario');
 
-// Ejecuta el código de cada archivo de modelo para que Sequelize los registre 
+// Ejecuta el código de cada archivo de modelo para que Sequelize los registre
 // en memoria y conozca sus tablas y relaciones antes de sincronizar:
 require('./models/producto');
 require('./models/compra');
@@ -33,11 +33,14 @@ require('./models/paciente');
 require('./models/historialPaciente');
 require('./models/reporteFaltante');
 
+// Librería para hashear contraseñas de usuarios al crear cuentas iniciales
 const bcrypt = require('bcryptjs');
 
+// Instancia de la aplicación Express y puerto de escucha configurable por entorno
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Habilita CORS y parseo automático de cuerpos JSON en las peticiones entrantes
 app.use(cors());
 app.use(express.json());
 
@@ -70,9 +73,11 @@ app.use('/api/reportes', require('./routes/reporteFaltanteRoutes'));
 // Siembra inicial de usuarios de prueba si no existen en la base activa (Nube o Local)
 const crearusuariosPorDefecto = async () => {
   try {
+    // Genera un hash común con clave temporal "123" para los usuarios semilla
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash('123', salt);
 
+    // Crea el usuario administrador si aún no existe
     const adminExistente = await usuario.findOne({ where: { email: 'admin@hospital.com' } });
     if (!adminExistente) {
       await usuario.create({
@@ -88,6 +93,7 @@ const crearusuariosPorDefecto = async () => {
       console.log('[SEED] Admin creado: admin@hospital.com / 123');
     }
 
+    // Crea el usuario supervisor si aún no existe
     const supervisorExistente = await usuario.findOne({ where: { email: 'supervisor@hospital.com' } });
     if (!supervisorExistente) {
       await usuario.create({
@@ -103,6 +109,7 @@ const crearusuariosPorDefecto = async () => {
       console.log('[SEED] Supervisor creado: supervisor@hospital.com / 123');
     }
 
+    // Crea el usuario nutricionista si aún no existe
     const nutricionistaExistente = await usuario.findOne({ where: { email: 'nutricionista@hospital.com' } });
     if (!nutricionistaExistente) {
       await usuario.create({
@@ -119,6 +126,7 @@ const crearusuariosPorDefecto = async () => {
       console.log('[SEED] Nutricionista creado: nutricionista@hospital.com / 123');
     }
 
+    // Crea el usuario cocinero si aún no existe
     const cocineroExistente = await usuario.findOne({ where: { email: 'cocinero@hospital.com' } });
     if (!cocineroExistente) {
       await usuario.create({
@@ -141,10 +149,14 @@ const crearusuariosPorDefecto = async () => {
 // Conexión híbrida, sincronización de modelos con PostgreSQL y arranque del servidor
 const iniciarServidor = async () => {
   try {
+    // Intenta conectar a la base en la nube o caer en la instancia local
     const { mode } = await conectarBaseDeDatos();
+    // Sincroniza tablas y columnas definidas en Sequelize sin borrar datos existentes
     await sequelize.sync({ alter: true });
     console.log(`Base de datos (${mode}) conectada y sincronizada correctamente.`);
+    // Asegura la existencia de cuentas base para pruebas y operación inicial
     await crearusuariosPorDefecto();
+    // Levanta el servidor HTTP en el puerto configurado
     app.listen(PORT, () => {
       console.log(`Servidor corriendo en el puerto ${PORT} [Modo BD: ${mode}]`);
     });
@@ -153,4 +165,5 @@ const iniciarServidor = async () => {
   }
 };
 
+// Ejecuta el arranque principal del backend
 iniciarServidor();

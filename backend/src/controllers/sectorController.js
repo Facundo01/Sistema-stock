@@ -7,6 +7,7 @@ const obtenerSectores = async (req, res) => {
     const listaSectores = await sector.findAll();
     res.json(listaSectores);
   } catch (error) {
+    // Responder con error interno si falla la consulta a la base de datos
     res.status(500).json({ mensaje: 'Error al obtener los sectores', error: error.message });
   }
 };
@@ -21,6 +22,7 @@ const crearSector = async (req, res) => {
     const nuevoSector = await sector.create({ nombre_sector });
     res.status(201).json(nuevoSector);
   } catch (error) {
+    // Responder con error de solicitud si los datos son inválidos o fallan validaciones
     res.status(400).json({ mensaje: 'Error al crear el sector', error: error.message });
   }
 };

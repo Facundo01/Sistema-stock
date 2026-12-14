@@ -8,23 +8,29 @@ const { registrarAuditoria } = require('./auditoriaController');
 const loginUsuario = async (req, res) => {
   try {
     const { email, password } = req.body;
+
+    // Buscar usuario por email normalizado en minúsculas y sin espacios extra
     const user = await usuario.findOne({ where: { email: (email || '').trim().toLowerCase() } });
 
+    // Rechazar si el usuario no existe o su cuenta está desactivada
     if (!user || !user.activo) {
       return res.status(401).json({ mensaje: 'Credenciales inválidas o usuario inactivo.' });
     }
 
+    // Verificar contraseña contra el hash almacenado
     const passwordValido = await bcrypt.compare(password, user.password);
     if (!passwordValido) {
       return res.status(401).json({ mensaje: 'Credenciales inválidas.' });
     }
 
+    // Generar JWT con vencimiento de 8 horas
     const token = jwt.sign(
       { id_usuario: user.id_usuario, email: user.email, rol: user.rol },
       process.env.JWT_SECRET,
       { expiresIn: '8h' }
     );
 
+    // Responder con el token y los datos de perfil sin exponer la contraseña
     res.json({
       token,
       usuario: {
@@ -49,6 +55,7 @@ const loginUsuario = async (req, res) => {
 // Devuelve los datos frescos del perfil del usuario autenticado
 const obtenerMiPerfil = async (req, res) => {
   try {
+    // Consultar usuario por ID omitiendo el campo password
     const user = await usuario.findByPk(req.usuario.id_usuario, {
       attributes: { exclude: ['password'] },
     });
@@ -68,6 +75,7 @@ const actualizarMiPerfil = async (req, res) => {
     const { name, surname, dni, celular, matricula, avatar_color } = req.body;
     const cambios = [];
 
+    // Registrar cada campo modificado para incluirlo en la auditoría
     if (name && name.trim() !== user.name) {
       cambios.push(`Nombre: "${user.name}" -> "${name.trim()}"`);
       user.name = name.trim();
@@ -94,6 +102,7 @@ const actualizarMiPerfil = async (req, res) => {
 
     await user.save();
 
+    // Auditar la edición del perfil propio
     await registrarAuditoria({
       req,
       categoria: 'USUARIOS_SEGURIDAD',
@@ -102,6 +111,7 @@ const actualizarMiPerfil = async (req, res) => {
       detalle: `Editó sus propios datos de perfil (${cambios.length > 0 ? cambios.join(', ') : 'color de avatar'}).`,
     });
 
+    // Quitar password antes de devolver el objeto actualizado
     const userSinClave = user.toJSON();
     delete userSinClave.password;
     res.json({ mensaje: 'Perfil actualizado correctamente.', usuario: userSinClave });
@@ -115,6 +125,8 @@ const actualizarMiPerfil = async (req, res) => {
 const cambiarMiPassword = async (req, res) => {
   try {
     const { password_actual, password_nueva } = req.body;
+
+    // Validar longitud mínima de la nueva contraseña
     if (!password_actual || !password_nueva || password_nueva.length < 4) {
       return res.status(400).json({
         mensaje: 'Debes ingresar tu contraseña actual (o temporal) y una nueva de al menos 4 caracteres.',
@@ -124,16 +136,19 @@ const cambiarMiPassword = async (req, res) => {
     const user = await usuario.findByPk(req.usuario.id_usuario);
     if (!user) return res.status(404).json({ mensaje: 'Usuario no encontrado.' });
 
+    // Confirmar que la contraseña actual coincida con la guardada
     const coincide = await bcrypt.compare(password_actual, user.password);
     if (!coincide) {
       return res.status(401).json({ mensaje: 'La contraseña actual ingresada es incorrecta.' });
     }
 
+    // Hashear nueva clave y limpiar el flag de cambio obligatorio
     const salt = await bcrypt.genSalt(10);
     user.password = await bcrypt.hash(password_nueva, salt);
     user.debe_cambiar_password = false;
     await user.save();
 
+    // Auditar el cambio de contraseña
     await registrarAuditoria({
       req,
       categoria: 'USUARIOS_SEGURIDAD',
@@ -154,6 +169,8 @@ const obtenerUsuarios = async (req, res) => {
   try {
     const { buscar } = req.query;
     const where = {};
+
+    // Filtrar por coincidencia parcial en nombre, apellido, DNI o email
     if (buscar && buscar.trim()) {
       where[Op.or] = [
         { name: { [Op.iLike]: `%${buscar.trim()}%` } },
@@ -163,6 +180,7 @@ const obtenerUsuarios = async (req, res) => {
       ];
     }
 
+    // Listar usuarios ordenados por ID sin incluir la contraseña
     const lista = await usuario.findAll({
       where,
       attributes: { exclude: ['password'] },
@@ -178,10 +196,13 @@ const obtenerUsuarios = async (req, res) => {
 const registrarUsuario = async (req, res) => {
   try {
     const { name, surname, dni, celular, matricula, email, password, rol } = req.body;
+
+    // Validar campos obligatorios para alta de cuenta
     if (!name || !surname || !email || !password || !rol) {
       return res.status(400).json({ mensaje: 'Nombre, apellido, email, contraseña y rol son obligatorios.' });
     }
 
+    // Hashear contraseña inicial y marcar que debe cambiarla en el primer ingreso
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
@@ -198,6 +219,7 @@ const registrarUsuario = async (req, res) => {
       activo: true,
     });
 
+    // Registrar creación de usuario en auditoría
     await registrarAuditoria({
       req,
       categoria: 'USUARIOS_SEGURIDAD',
@@ -229,11 +251,14 @@ const editarUsuarioPorAdmin = async (req, res) => {
     if (celular !== undefined) objetivo.celular = celular ? celular.trim() : null;
     if (matricula !== undefined) objetivo.matricula = matricula ? matricula.trim() : null;
     if (email) objetivo.email = email.trim().toLowerCase();
+
+    // Evitar que el administrador modifique su propio rol o se desactive a sí mismo desde este endpoint
     if (rol && Number(id) !== req.usuario.id_usuario) objetivo.rol = rol;
     if (activo !== undefined && Number(id) !== req.usuario.id_usuario) objetivo.activo = Boolean(activo);
 
     await objetivo.save();
 
+    // Auditar la edición realizada por el administrador
     await registrarAuditoria({
       req,
       categoria: 'USUARIOS_SEGURIDAD',
@@ -256,6 +281,8 @@ const resetearPasswordTemporal = async (req, res) => {
   try {
     const { id } = req.params;
     const { password_temporal } = req.body;
+
+    // Exigir contraseña temporal mínima
     if (!password_temporal || password_temporal.length < 3) {
       return res.status(400).json({ mensaje: 'Debes indicar una contraseña temporal válida (mínimo 3 caracteres).' });
     }
@@ -263,11 +290,13 @@ const resetearPasswordTemporal = async (req, res) => {
     const objetivo = await usuario.findByPk(id);
     if (!objetivo) return res.status(404).json({ mensaje: 'Usuario no encontrado.' });
 
+    // Guardar nueva clave hasheada y forzar cambio al próximo inicio de sesión
     const salt = await bcrypt.genSalt(10);
     objetivo.password = await bcrypt.hash(password_temporal, salt);
     objetivo.debe_cambiar_password = true;
     await objetivo.save();
 
+    // Auditar el reseteo de contraseña temporal
     await registrarAuditoria({
       req,
       categoria: 'USUARIOS_SEGURIDAD',
@@ -288,6 +317,8 @@ const resetearPasswordTemporal = async (req, res) => {
 const eliminarUsuario = async (req, res) => {
   try {
     const { id } = req.params;
+
+    // Impedir que el usuario elimine su propia cuenta
     if (Number(id) === req.usuario.id_usuario) {
       return res.status(403).json({ mensaje: 'No podés eliminar tu propia cuenta.' });
     }
@@ -295,6 +326,7 @@ const eliminarUsuario = async (req, res) => {
     const objetivo = await usuario.findByPk(id);
     if (!objetivo) return res.status(404).json({ mensaje: 'Usuario no encontrado.' });
 
+    // Proteger cuentas con rol administrador
     if (objetivo.rol === 'administrador') {
       return res.status(403).json({ mensaje: 'No se puede eliminar a otro administrador.' });
     }
@@ -302,6 +334,7 @@ const eliminarUsuario = async (req, res) => {
     const info = `${objetivo.name} ${objetivo.surname} (${objetivo.email})`;
     await objetivo.destroy();
 
+    // Auditar la eliminación de la cuenta
     await registrarAuditoria({
       req,
       categoria: 'USUARIOS_SEGURIDAD',

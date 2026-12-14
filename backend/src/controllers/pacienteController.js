@@ -11,10 +11,12 @@ const obtenerPacientes = async (req, res) => {
     const { buscar, incluir_altas } = req.query;
     const where = {};
 
+    // Por defecto solo muestra pacientes internados/activos, salvo que se pidan también las altas
     if (incluir_altas !== 'true') {
       where.activo = true;
     }
 
+    // Filtrar por texto coincidente en datos clínicos, ubicación o acompañante (insensible a mayúsculas)
     if (buscar && buscar.trim()) {
       where[Op.or] = [
         { nombre: { [Op.iLike]: `%${buscar.trim()}%` } },
@@ -26,6 +28,7 @@ const obtenerPacientes = async (req, res) => {
       ];
     }
 
+    // Ordenar primero por estado activo, luego por habitación y cama
     const pacientes = await paciente.findAll({
       where,
       order: [
@@ -60,12 +63,14 @@ const crearPaciente = async (req, res) => {
       acompanante_parentesco,
     } = req.body;
 
+    // Validar campos mínimos obligatorios para el ingreso
     if (!nombre || !apellido || !dni || !patologia || !habitacion || !cama) {
       return res.status(400).json({
         mensaje: 'Nombre, apellido, DNI, patología, habitación y cama son obligatorios.',
       });
     }
 
+    // Crear el registro del paciente activo en la base de datos
     const nuevo = await paciente.create({
       nombre: nombre.trim(),
       apellido: apellido.trim(),
@@ -82,10 +87,12 @@ const crearPaciente = async (req, res) => {
       activo: true,
     });
 
+    // Armar resumen del acompañante para dejar asentado en el historial y la auditoría
     const detalleAcomp = acompanante
       ? ` | Acompañante: ${acompanante} (DNI: ${acompanante_dni || 'S/D'}, Tel: ${acompanante_celular || 'S/D'}, ${acompanante_parentesco || 'Familiar'})`
       : ' | Sin acompañante registrado';
 
+    // Registrar evento inicial de ingreso en el historial médico del paciente
     await historialPaciente.create({
       id_paciente: nuevo.id_paciente,
       id_usuario: req.usuario.id_usuario,
@@ -94,6 +101,7 @@ const crearPaciente = async (req, res) => {
       datos_snapshot: nuevo.toJSON(),
     });
 
+    // Registrar el ingreso en la auditoría general del sistema
     await registrarAuditoria({
       req,
       categoria: 'PACIENTES_CLINICA',
@@ -118,6 +126,7 @@ const actualizarPaciente = async (req, res) => {
       return res.status(404).json({ mensaje: 'Paciente no encontrado.' });
     }
 
+    // Guardar estado previo para comparar cambios y guardar snapshot en el historial
     const anterior = pac.toJSON();
     const camposEditables = [
       'nombre',
@@ -134,6 +143,7 @@ const actualizarPaciente = async (req, res) => {
       'acompanante_parentesco',
     ];
 
+    // Aplicar solo los campos enviados en la petición
     camposEditables.forEach((campo) => {
       if (req.body[campo] !== undefined) {
         pac[campo] = req.body[campo];
@@ -142,6 +152,7 @@ const actualizarPaciente = async (req, res) => {
 
     await pac.save();
 
+    // Detectar si cambió el acompañante para clasificar el tipo de evento en el historial
     const cambioAcomp =
       anterior.acompanante !== pac.acompanante || anterior.acompanante_dni !== pac.acompanante_dni;
 
@@ -155,6 +166,7 @@ const actualizarPaciente = async (req, res) => {
       datos_snapshot: { antes: anterior, despues: pac.toJSON() },
     });
 
+    // Registrar la edición en la auditoría
     await registrarAuditoria({
       req,
       categoria: 'PACIENTES_CLINICA',
@@ -179,10 +191,12 @@ const darAltaPaciente = async (req, res) => {
       return res.status(404).json({ mensaje: 'Paciente no encontrado.' });
     }
 
+    // Marcar como inactivo y registrar fecha de alta sin borrar el registro
     pac.activo = false;
     pac.fecha_alta = new Date();
     await pac.save();
 
+    // Asentar el alta médica en el historial del paciente
     await historialPaciente.create({
       id_paciente: pac.id_paciente,
       id_usuario: req.usuario.id_usuario,
@@ -191,6 +205,7 @@ const darAltaPaciente = async (req, res) => {
       datos_snapshot: pac.toJSON(),
     });
 
+    // Registrar el alta en la auditoría
     await registrarAuditoria({
       req,
       categoria: 'PACIENTES_CLINICA',
@@ -210,6 +225,8 @@ const darAltaPaciente = async (req, res) => {
 const obtenerHistorialMedicoPaciente = async (req, res) => {
   try {
     const { id } = req.params;
+
+    // Traer paciente junto con sus eventos históricos (con el usuario responsable) y sus menús
     const pac = await paciente.findByPk(id, {
       include: [
         {

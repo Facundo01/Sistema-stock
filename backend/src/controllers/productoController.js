@@ -10,6 +10,7 @@ const convertirUnidades = (cantidad, unidadOrigen, unidadDestino) => {
   const orig = (unidadOrigen || '').trim().toLowerCase();
   const dest = (unidadDestino || '').trim().toLowerCase();
 
+  // Si origen y destino coinciden, no requiere conversión
   if (orig === dest) return { ok: true, valor: cant };
 
   // Masa: g <-> kg
@@ -25,6 +26,7 @@ const convertirUnidades = (cantidad, unidadOrigen, unidadDestino) => {
   if (esMl && destEsL) return { ok: true, valor: cant / 1000 };
   if (esL && destEsMl) return { ok: true, valor: cant * 1000 };
 
+  // Unidades incompatibles (ej. unidad vs kg)
   return {
     ok: false,
     mensaje: `No se puede convertir automáticamente de "${unidadOrigen}" a "${unidadDestino}".`,
@@ -38,6 +40,7 @@ const descontarStockFIFO = async ({ id_producto, cantidadSolicitada, unidadSolic
     throw new Error('Producto no encontrado en el inventario.');
   }
 
+  // Convertir la cantidad solicitada a la unidad base del producto
   const conv = convertirUnidades(cantidadSolicitada, unidadSolicitada, prod.unidad_base);
   if (!conv.ok) {
     throw new Error(conv.mensaje);
@@ -46,6 +49,7 @@ const descontarStockFIFO = async ({ id_producto, cantidadSolicitada, unidadSolic
   const cantidadEnBase = Number(conv.valor.toFixed(4));
   const stockDisponible = Number(Number(prod.stock_actual).toFixed(4));
 
+  // Verificar que el stock total alcance antes de tocar lotes
   if (stockDisponible < cantidadEnBase) {
     throw new Error(
       `Stock insuficiente de "${prod.nombre_producto}". Disponible: ${stockDisponible} ${prod.unidad_base}, requerido: ${cantidadEnBase} ${prod.unidad_base}.`
@@ -69,6 +73,7 @@ const descontarStockFIFO = async ({ id_producto, cantidadSolicitada, unidadSolic
   let restantePorDescontar = cantidadEnBase;
   const trazabilidadLotes = [];
 
+  // Ir consumiendo cada lote disponible hasta cubrir la cantidad requerida
   for (const itemLote of lotesDisponibles) {
     if (restantePorDescontar <= 0) break;
     const saldoLote = Number(itemLote.cantidad_actual);
@@ -87,6 +92,7 @@ const descontarStockFIFO = async ({ id_producto, cantidadSolicitada, unidadSolic
     trazabilidadLotes.push(`Stock general previo: -${restantePorDescontar} ${prod.unidad_base}`);
   }
 
+  // Actualizar el stock total consolidado del producto
   prod.stock_actual = Number(Math.max(0, stockDisponible - cantidadEnBase).toFixed(4));
   await prod.save({ transaction });
 
@@ -103,16 +109,20 @@ const obtenerProductos = async (req, res) => {
     const { buscar, categoria } = req.query;
     const where = {};
 
+    // Aplicar filtro de búsqueda por nombre o descripción
     if (buscar && buscar.trim()) {
       where[Op.or] = [
         { nombre_producto: { [Op.iLike]: `%${buscar.trim()}%` } },
         { descripcion: { [Op.iLike]: `%${buscar.trim()}%` } },
       ];
     }
+
+    // Filtrar por categoría (INDUSTRIAL / NATURAL) si no se pide TODAS
     if (categoria && categoria !== 'TODAS') {
       where.categoria = categoria;
     }
 
+    // Consultar catálogo incluyendo lotes con saldo positivo ordenados por FIFO
     const productos = await producto.findAll({
       where,
       include: [
@@ -153,12 +163,14 @@ const crearOSumarProducto = async (req, res) => {
       observacion,
     } = req.body;
 
+    // Validar campos básicos obligatorios y cantidad positiva
     if (!nombre_producto || !unidad_base || !cantidad_ingresada || Number(cantidad_ingresada) <= 0) {
       return res.status(400).json({
         mensaje: 'Nombre, unidad base y una cantidad ingresada mayor a cero son obligatorios.',
       });
     }
 
+    // Exigir lote y fecha de vencimiento cuando el producto es industrial
     const esNatural = categoria === 'NATURAL' || Boolean(es_natural_sin_vencimiento);
     if (!esNatural && (!numero_lote || !fecha_vencimiento)) {
       return res.status(400).json({
@@ -166,6 +178,7 @@ const crearOSumarProducto = async (req, res) => {
       });
     }
 
+    // Generar código de lote automático si no se ingresó manualmente
     const cant = Number(cantidad_ingresada);
     const hoyStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const codigoLoteFinal =
@@ -181,6 +194,7 @@ const crearOSumarProducto = async (req, res) => {
       },
     });
 
+    // Crear el producto si es nuevo o acumular el stock si ya existía
     let esNuevo = false;
     if (!prod) {
       esNuevo = true;
@@ -224,6 +238,7 @@ const crearOSumarProducto = async (req, res) => {
       observacion: observacion || (esNuevo ? 'Alta inicial de producto' : 'Reposición de stock'),
     });
 
+    // Registrar movimiento en auditoría
     await registrarAuditoria({
       req,
       categoria: 'INVENTARIO_FIFO',
@@ -257,6 +272,7 @@ const eliminarProducto = async (req, res) => {
     const nombre = prod.nombre_producto;
     await prod.destroy();
 
+    // Auditar la eliminación del producto
     await registrarAuditoria({
       req,
       categoria: 'INVENTARIO_FIFO',
@@ -276,6 +292,8 @@ const eliminarProducto = async (req, res) => {
 const obtenerHistorialCompras = async (req, res) => {
   try {
     const usuario = require('../models/usuario');
+
+    // Consultar todas las compras con producto y usuario que cargó el ingreso
     const compras = await compra.findAll({
       include: [
         { model: producto, attributes: ['nombre_producto', 'categoria', 'unidad_base'] },
@@ -284,6 +302,7 @@ const obtenerHistorialCompras = async (req, res) => {
       order: [['fecha_compra', 'DESC']],
     });
 
+    // Agrupar cantidad de operaciones y unidades ingresadas por mes (YYYY-MM)
     const resumenMensualMap = {};
     compras.forEach((c) => {
       const mes = new Date(c.fecha_compra).toISOString().slice(0, 7);

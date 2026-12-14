@@ -70,6 +70,7 @@ exports.resolverReporte = async (req, res) => {
     reporte.resuelto = true;
     await reporte.save();
 
+    // Registrar el cierre del reporte en la auditoría del sistema
     await registrarAuditoria({
       req,
       accion: 'RESOLVER_REPORTE',

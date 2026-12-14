@@ -13,6 +13,7 @@ const {
   eliminarUsuario,
 } = require('../controllers/usuarioController');
 
+// Autenticar usuario y emitir credenciales o token de sesión
 router.post('/login', loginUsuario);
 
 // Rutas de perfil propio para cualquier rol autenticado (estilo cuenta personal)

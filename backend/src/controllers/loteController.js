@@ -1,24 +1,11 @@
-/**
- * Controlador para la gestión de lotes de inventario.
- * Permite consultar los lotes existentes junto a su producto asociado y registrar nuevos lotes.
- *
- * @module controllers/loteController
- */
+// Controlador para la gestión de lotes de inventario.
+// Permite consultar los lotes existentes junto a su producto asociado y registrar nuevos lotes.
 
 const lote = require('../models/lote');
 const producto = require('../models/producto');
 
-/**
- * Obtiene todos los lotes registrados en el inventario e incluye el nombre
- * y la unidad base del producto asociado.
- *
- * @async
- * @function obtenerLotes
- * @param {Object} req - Objeto de petición HTTP de Express.
- * @param {Object} res - Objeto de respuesta HTTP de Express.
- * @returns {Promise<void>} Responde con el listado de lotes en JSON (HTTP 200) o error (HTTP 500).
- */
-
+// Obtiene todos los lotes registrados en el inventario e incluye el nombre
+// y la unidad base del producto asociado.
 const obtenerLotes = async (req, res) => {
   try {
     // Consultar lotes incorporando datos básicos del producto relacionado
@@ -34,24 +21,8 @@ const obtenerLotes = async (req, res) => {
   }
 };
 
-/**
- * Crea un nuevo lote para un producto existente, tomando `cantidad_inicial` como
- * `cantidad_actual` por defecto si no se envía explícitamente `cantidad_actual`.
- *
- * @async
- * @function crearLote
- * @param {Object} req - Objeto de petición HTTP de Express.
- * @param {Object} req.body - Datos del nuevo lote a registrar.
- * @param {number|string} req.body.id_producto - ID del producto al que pertenece el lote.
- * @param {string} req.body.numero_lote - Identificador o código del lote.
- * @param {string|Date} req.body.fecha_adquisicion - Fecha de ingreso o compra del lote.
- * @param {string|Date} req.body.fecha_vencimiento - Fecha de caducidad del lote.
- * @param {number} req.body.cantidad_inicial - Cantidad inicial ingresada en el lote.
- * @param {number} [req.body.cantidad_actual] - Cantidad disponible actual; si no se especifica, iguala a `cantidad_inicial`.
- * @param {Object} res - Objeto de respuesta HTTP de Express.
- * @returns {Promise<void>} Responde con el lote creado (HTTP 201) o error (HTTP 404 / 400).
- */
-
+// Crea un nuevo lote para un producto existente, tomando `cantidad_inicial` como
+// `cantidad_actual` por defecto si no se envía explícitamente `cantidad_actual`.
 const crearLote = async (req, res) => {
   try {
     const { id_producto, numero_lote, fecha_adquisicion, fecha_vencimiento, cantidad_inicial, cantidad_actual } = req.body;

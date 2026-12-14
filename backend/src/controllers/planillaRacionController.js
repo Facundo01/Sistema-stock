@@ -1,23 +1,11 @@
-/**
- * Controlador para la gestión de planillas de raciones.
- * Permite listar las planillas junto al usuario responsable y crear nuevas planillas de raciones.
- *
- * @module controllers/planillaRacionController
- */
+// Controlador para la gestión de planillas de raciones.
+// Permite listar las planillas junto al usuario responsable y crear nuevas planillas de raciones.
 
 const planillaRacion = require('../models/planillaRacion');
 const usuario = require('../models/usuario'); // <--- Corrección aquí
 
-/**
- * Obtiene todas las planillas de raciones registradas e incluye
- * el nombre, apellido y rol del usuario asociado.
- *
- * @async
- * @function obtenerPlanillasRaciones
- * @param {Object} req - Objeto de petición HTTP de Express.
- * @param {Object} res - Objeto de respuesta HTTP de Express.
- * @returns {Promise<void>} Responde con el listado de planillas en JSON (HTTP 200) o error (HTTP 500).
- */
+// Obtiene todas las planillas de raciones registradas e incluye
+// el nombre, apellido y rol del usuario asociado.
 const obtenerPlanillasRaciones = async (req, res) => {
   try {
     // Consultar planillas incorporando datos básicos del usuario responsable
@@ -33,20 +21,8 @@ const obtenerPlanillasRaciones = async (req, res) => {
   }
 };
 
-/**
- * Crea una nueva planilla de raciones luego de verificar que el usuario
- * indicado en `id_usuario` exista en la base de datos.
- *
- * @async
- * @function crearPlanillaRacion
- * @param {Object} req - Objeto de petición HTTP de Express.
- * @param {Object} req.body - Datos de la nueva planilla de raciones.
- * @param {number|string} req.body.id_usuario - ID del usuario responsable de la planilla.
- * @param {string|Date} req.body.fecha_creacion - Fecha de creación de la planilla.
- * @param {string} req.body.tipo_comida - Tipo de comida o turno asociado a la planilla.
- * @param {Object} res - Objeto de respuesta HTTP de Express.
- * @returns {Promise<void>} Responde con la planilla creada (HTTP 201) o error (HTTP 404 / 400).
- */
+// Crea una nueva planilla de raciones luego de verificar que el usuario
+// indicado en `id_usuario` exista en la base de datos.
 const crearPlanillaRacion = async (req, res) => {
   try {
     const { id_usuario, fecha_creacion, tipo_comida } = req.body;
