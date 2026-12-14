@@ -55,21 +55,21 @@ exports.loginusuario = async (req, res) => {
       return res.status(400).json({ mensaje: 'Correo y contraseña requeridos.' });
     }
 
-    const usuario = await usuario.findOne({ where: { email } });
-    if (!usuario) {
+    const usuarioEncontrado = await usuario.findOne({ where: { email } });
+    if (!usuarioEncontrado) {
       return res.status(404).json({ mensaje: 'usuario no encontrado.' });
     }
 
-    const esValida = await bcrypt.compare(password, usuario.password);
+    const esValida = await bcrypt.compare(password, usuarioEncontrado.password );
     if (!esValida) {
       return res.status(401).json({ mensaje: 'Contraseña incorrecta.' });
     }
 
     const token = jwt.sign(
       { 
-        id_usuario: usuario.id_usuario, 
-        email: usuario.email, 
-        rol: usuario.rol 
+        id_usuario: usuarioEncontrado.id_usuario, 
+        email: usuarioEncontrado.email, 
+        rol: usuarioEncontrado.rol 
       },
       SECRET_KEY,
       { expiresIn: '8h' }
@@ -79,11 +79,11 @@ exports.loginusuario = async (req, res) => {
       mensaje: '¡Login exitoso!',
       token,
       usuario: {
-        id_usuario: usuario.id_usuario,
-        name: usuario.name,
-        surname: usuario.surname,
-        email: usuario.email,
-        rol: usuario.rol
+        id_usuario: usuarioEncontrado.id_usuario,
+        name: usuarioEncontrado.name,
+        surname: usuarioEncontrado.surname,
+        email: usuarioEncontrado.email,
+        rol: usuarioEncontrado.rol
       }
     });
   } catch (error) {
@@ -110,13 +110,13 @@ exports.obtenerusuarios = async (req, res) => {
 exports.eliminarusuario = async (req, res) => {
   try {
     const { id } = req.params;
-    const usuario = await usuario.findByPk(id);
+    const usuarioAEliminar = await usuario.findByPk(id);
 
-    if (!usuario) {
+    if (!usuarioAEliminar) {
       return res.status(404).json({ mensaje: 'usuario no encontrado.' });
     }
 
-    await usuario.destroy();
+    await usuarioAEliminar.destroy(); 
     return res.status(200).json({ mensaje: '¡usuario eliminado con éxito!' });
   } catch (error) {
     console.error('Error al eliminar usuario:', error);

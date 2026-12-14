@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import './App.css';
+import CentroAyuda from './CentroAyuda';
 
 const PATOLOGIAS_PREDEFINIDAS = [
   'Ninguna / General',
@@ -18,7 +19,8 @@ function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorLogin, setErrorLogin] = useState('');
-
+  const [ayudaAbierta, setAyudaAbierta] = useState(false);
+  
   // Listados sincronizados con el backend
   const [productos, setProductos] = useState([]);
   const [menus, setMenus] = useState([]);
@@ -121,6 +123,14 @@ function App() {
       cargarDatos(token);
     }
   }, []);
+  useEffect(() =>{
+    const abrirConF1 = (e) => {
+      if (e.key==='F1'){ e.reventDefault(); setAyudaAbierta(true);}
+      };
+      window.addEventListener('keydown', abrirConF1);
+      return () => window.removeEventListener('keydown', abrirConF1);
+      }, []);
+    
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -355,6 +365,7 @@ function App() {
         </div>
         <div style={{ display: 'flex', gap: '10px' }}>
           <button onClick={() => cargarDatos(usuario.token)} style={{ padding: '8px 12px', background: '#374151', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85em' }}>Actualizar Datos</button>
+          <button onClick={() => setAyudaAbierta(true)} style={{ padding: '8px 12px', background: '#7c3aed', color: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85em'}}>❓ Ayuda (F1)</button>
           <button onClick={handleLogout} style={{ padding: '8px 16px', background: '#dc2626', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>Cerrar Sesión</button>
         </div>
       </div>
@@ -738,8 +749,9 @@ function App() {
           ))
         )}
       </div>
+<CentroAyuda rolActual ={usuario.rol} abierto ={ayudaAbierta} onCerrar= {() => setAyudaAbierta(false)} /> 
     </div>
-  );
+  );6
 }
 
 export default App;
